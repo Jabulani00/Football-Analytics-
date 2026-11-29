@@ -1,12 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useQuery } from '@tanstack/react-query';
 
 import CountryFlag from '@/components/shared/CountryFlag';
 import LivePulse from '@/components/shared/LivePulse';
 import TeamLogo from '@/components/shared/TeamLogo';
 import StreamlineChip from '@/components/scores/StreamlineChip';
 import { firstGoalSide } from '@/utils/firstGoal';
-import { fetchFixtureDetail, type Fixture, type FixtureKind, type MatchStats } from '@/services/oddAlerts';
+import { fetchAllFixturesBetween, fetchFixtureDetail, type Fixture, type FixtureKind, type MatchStats, type RawFixture } from '@/services/oddAlerts';
+import { clientStaleTime } from '@/services/oddAlertsCachePolicy';
+import { oddAlertsKeys } from '@/services/oddAlertsKeys';
+import { predictFromStats } from '@/services/predictionEngine';
+import { awayVenue, baselineFromResults, computeTeamStrengths, homeVenue } from '@/services/teamForm';
 import type { StreamName } from '@/utils/powerDynamicsEngine';
 import { fonts, layout, spacing, theme } from '@/styles/theme';
 
@@ -58,6 +63,46 @@ export default function ScoresMatchRow({
   const [loadedXgStats, setLoadedXgStats] = useState<MatchStats>();
   const stats = xgStats ?? loadedXgStats;
   const hasStarted = fixture.status === 'LIVE' || fixture.status === 'HT' || fixture.status === 'FT';
+  const homeXg = stats?.home_xg;
+  const awayXg = stats?.away_xg;
+  const homeId = fixture.home.id;
+  const awayId = fixture.away.id;
+  const hasActualXg = homeXg != null && awayXg != null;
+  const teamParam = homeId != null && awayId != null ? `${homeId},${awayId}` : '';
+
+  const historyQuery = useQuery({
+    queryKey: oddAlertsKeys.between({ teams: teamParam, lookbackDays: 250, maxPages: 5 }),
+    queryFn: ({ signal }) => {
+      const now = Math.floor(Date.now() / 1000);
+      return fetchAllFixturesBetween(
+        { fromUnix: now - 250 * 86_400, toUnix: now, teams: teamParam, maxPages: 5 },
+        signal,
+      );
+    },
+    enabled: loadXg && teamParam.length > 0 && !hasActualXg,
+    staleTime: clientStaleTime('fixtures/between'),
+  });
+
+  const estimate = (() => {
+    if (!teamParam || !historyQuery.data) return null;
+    if (homeId == null || awayId == null) return null;
+    const results: RawFixture[] = historyQuery.data;
+    const teamMatches = new Map<number, RawFixture[]>();
+    for (const result of results) {
+      if (!['FT', 'AET', 'PEN', 'FT_PEN'].includes(result.status) || result.home_goals == null || result.away_goals == null) continue;
+      for (const id of [result.home_id, result.away_id]) {
+        if (id == null) continue;
+        const matches = teamMatches.get(id) ?? [];
+        matches.push(result);
+        teamMatches.set(id, matches);
+      }
+    }
+    const homeForm = computeTeamStrengths(teamMatches.get(homeId) ?? [], homeId);
+    const awayForm = computeTeamStrengths(teamMatches.get(awayId) ?? [], awayId);
+    if (!homeForm.sample || !awayForm.sample) return null;
+    const prediction = predictFromStats(homeVenue(homeForm), awayVenue(awayForm), baselineFromResults(results));
+    return { home: prediction.expectedHome, away: prediction.expectedAway };
+  })();
 
   useEffect(() => {
     if (!loadXg || xgStats || !hasStarted) return;
@@ -134,10 +179,10 @@ export default function ScoresMatchRow({
       ) : null}
       <View style={styles.xgRow}>
           <Text style={styles.xgText} numberOfLines={1}>
-            {fixture.home.name} · xG {formatXg(stats?.home_xg)} · xGA {formatXg(stats?.away_xg)}
+            {fixture.home.name} · xG{homeXg == null ? ' est.' : ''} {formatXg(homeXg ?? estimate?.home)} · xGA{awayXg == null ? ' est.' : ''} {formatXg(awayXg ?? estimate?.away)}
           </Text>
           <Text style={styles.xgText} numberOfLines={1}>
-            {fixture.away.name} · xG {formatXg(stats?.away_xg)} · xGA {formatXg(stats?.home_xg)}
+            {fixture.away.name} · xG{awayXg == null ? ' est.' : ''} {formatXg(awayXg ?? estimate?.away)} · xGA{homeXg == null ? ' est.' : ''} {formatXg(homeXg ?? estimate?.home)}
           </Text>
       </View>
     </Pressable>
