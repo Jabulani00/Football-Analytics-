@@ -343,9 +343,8 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
     }
     return new Set([...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, FIXTURE_LEAGUE_CAP).map(([id]) => id));
   }, [liveLeagues, up.fixtures]);
-  // In Fixtures mode only the capped leagues are ever shown, so both exports and
-  // season fixtures are fetched only for them — even for export/fixtures-based
-  // conditions. Teams mode still spans every league.
+  // Bound new season data requests in Fixtures mode. The results can also use
+  // cached queries from leagues the Builder has already loaded.
   const needFixturesFor = (compId: number) => (resultMode === 'teams'
     ? (teamsNeedFixtures || ((wantBacktest || rfsNeedsFixtures || singleNeedsFixtures || parentNeedsFixtures) && fixtureCompIds.has(compId)))
     : ((teamsNeedFixtures || rfsNeedsFixtures) && fixtureCompIds.has(compId)));
@@ -363,7 +362,7 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
       return {
         queryKey: ['strategy-export', comp.id, comp.season] as const,
         enabled: needExportFor(comp.id),
-        queryFn: () => buildLeagueStatsLive((o) => fetchAllFixturesBetween(o), { competitionId: comp.id, fromUnix, toUnix, season: comp.season }),
+        queryFn: ({ signal }: { signal: AbortSignal }) => buildLeagueStatsLive((o) => fetchAllFixturesBetween(o, signal), { competitionId: comp.id, fromUnix, toUnix, season: comp.season }),
         staleTime: clientStaleTime('stats/season'),
       };
     }),
@@ -436,16 +435,12 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
   }, [liveLeagues, fixtureSig]);
   const compIdByName = useMemo(() => new Map(liveLeagues.map((l) => [l.name, l.id] as const)), [liveLeagues]);
 
-  const exportEnabled = liveLeagues.filter((comp) => needExportFor(comp.id)).length;
-  const exportSettled = exportResults.filter((r) => r.isSuccess || r.isError).length;
-  const fixtureEnabled = liveLeagues.filter((comp) => needFixturesFor(comp.id)).length;
-  const fixtureSettled = fixtureResults.filter((r) => r.isSuccess || r.isError).length;
-  const timingEnabled = liveLeagues.filter((comp) => needTimingFor(comp.id) && comp.seasonId != null).length;
-  const timingSettled = timingResults.filter((r) => r.isSuccess || r.isError).length;
-  const loading = feed.loading
-    || (exportEnabled > 0 && exportSettled < exportEnabled)
-    || (fixtureEnabled > 0 && fixtureSettled < fixtureEnabled)
-    || (timingEnabled > 0 && timingSettled < timingEnabled);
+  const pendingLeagues = liveLeagues.filter((comp, i) => (
+    (needExportFor(comp.id) && exportResults[i]?.isPending)
+    || (needFixturesFor(comp.id) && fixtureResults[i]?.isPending)
+    || (needTimingFor(comp.id) && comp.seasonId != null && timingResults[i]?.isPending)
+  )).length;
+  const loading = feed.loading || pendingLeagues > 0;
 
   // ---- child strategy: restrict to the parent's qualifying teams ----
   const parentStrategy = useMemo(() => (childOfId ? saved.find((s) => s.id === childOfId) : undefined), [childOfId, saved]);
@@ -586,6 +581,22 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
   const fxStart = (fxSafe - 1) * PAGE_SIZE;
   const fxVisible = fxFiltered.slice(fxStart, fxStart + PAGE_SIZE);
 
+  const fixtureReviewExclusions = useMemo(() => {
+    const exclusions = new Map<number, string>();
+    if (!showOddsFusion || callMode === 'single' || resultMode !== 'fixtures') return exclusions;
+    for (const { fx, homeEvals, awayEvals } of fxFiltered) {
+      if (!fixtureCompIds.has(fx.competition.id)) {
+        exclusions.set(fx.id, 'Outside the current league scan');
+      } else if (childOfId && (
+        (homeEvals.length > 0 && !inParent(fx.competition.name, fx.home.id, fx.home.name))
+        || (awayEvals.length > 0 && !inParent(fx.competition.name, fx.away.id, fx.away.name))
+      )) {
+        exclusions.set(fx.id, 'Qualifying team outside the parent strategy');
+      }
+    }
+    return exclusions;
+  }, [showOddsFusion, callMode, resultMode, fxFiltered, fixtureCompIds, childOfId, inParent]);
+
   const leagueOptions = useMemo(() => {
     const names = resultMode === 'fixtures' ? fixtureRows.map((r) => r.fx.competition.name) : results.map((r) => r.competition);
     return [{ value: ALL, label: 'All leagues' }, ...[...new Set(names)].sort().map((c) => ({ value: c, label: c }))];
@@ -707,13 +718,8 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
           ? (singleOddsResults?.mode === singleMode ? singleOddsResults.teams : [])
             .filter((row) => inParent(row.competition, row.teamId, row.name))
           : filtered.map((row) => ({ name: row.team, teamId: row.teamId, competition: row.competition }))}
-        fixtures={callMode !== 'single' && resultMode === 'fixtures'
-          ? fxFiltered.filter(({ fx, homeEvals, awayEvals }) =>
-              fixtureCompIds.has(fx.competition.id) && (!childOfId ||
-                (homeEvals.length === 0 || inParent(fx.competition.name, fx.home.id, fx.home.name)) &&
-                (awayEvals.length === 0 || inParent(fx.competition.name, fx.away.id, fx.away.name))))
-            .map(({ fx }) => fx)
-          : up.fixtures}
+        fixtures={callMode !== 'single' && resultMode === 'fixtures' ? fxFiltered.map(({ fx }) => fx) : up.fixtures}
+        fixtureReviewExclusions={fixtureReviewExclusions}
         scopeIssue={callMode === 'power'
           ? 'Open a Peg, Single, or Combo result to compare its teams and fixtures.'
           : childOfId && (!parentStrategy || parentStrategy.config.parentId)
@@ -1036,7 +1042,9 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
       {callMode === 'single' || callMode === 'power' || callMode === 'measure' ? null : (
       <View style={styles.statusRow}>
         {loading || (resultMode === 'fixtures' && up.loading) ? (
-          <><ActivityIndicator size="small" color={theme.accentGreen} /><Text style={styles.statusMuted}>Querying {liveLeagues.length} leagues…</Text></>
+          <><ActivityIndicator size="small" color={theme.accentGreen} /><Text style={styles.statusMuted}>{pendingLeagues > 0
+            ? `Loading data for ${pendingLeagues} ${pendingLeagues === 1 ? 'league' : 'leagues'}…`
+            : feed.loading ? 'Loading the league list…' : 'Loading upcoming fixtures…'}</Text></>
         ) : resultMode === 'teams' ? (
           conditions.length > 0
             ? <Text style={styles.statusLive}>● {summary.teams} teams · {summary.leagues} leagues · {logic.toUpperCase()} of {conditions.length} rule{conditions.length > 1 ? 's' : ''}</Text>

@@ -7,7 +7,7 @@ import type { BookFixture } from '@/services/bookmakerClassification';
 import { compareReference } from '@/services/bookmakerValue';
 import type { Fixture } from '@/services/oddAlerts';
 import {
-  loadStrategyOddsReview, strategyOddsFixtures, strategyPinnacleReference,
+  loadStrategyOddsReview, strategyFixtureReviewScope, strategyOddsFixtures, strategyPinnacleReference,
   type StrategyOddsResult, type StrategyOddsTeam,
 } from '@/services/strategyOddsFusion';
 import { fonts, spacing, theme } from '@/styles/theme';
@@ -16,6 +16,7 @@ import type { BetSlipLeg } from '@/types/analytics';
 type Props = {
   teams: readonly StrategyOddsTeam[];
   fixtures: readonly Fixture[];
+  fixtureReviewExclusions?: ReadonlyMap<number, string>;
   mode: 'teams' | 'fixtures';
   strategyName?: string;
   scopeIssue?: string;
@@ -33,9 +34,10 @@ const priceKey = (fixture: Fixture, book: BookFixture) => `${fixture.id}:${book.
 const time = (unix: number) => new Date(unix * 1000).toLocaleString();
 
 export default function StrategyOddsFusionPanel({
-  teams, fixtures, mode, strategyName, scopeIssue, loading, selectedLegs, onToggleLeg, onClose,
+  teams, fixtures, fixtureReviewExclusions, mode, strategyName, scopeIssue, loading, selectedLegs, onToggleLeg, onClose,
 }: Props) {
   const [teamId, setTeamId] = useState('');
+  const [showUnavailable, setShowUnavailable] = useState(false);
   const [picked, setPicked] = useState<number[]>([]);
   const [bookmaker, setBookmaker] = useState('');
   const [offerKey, setOfferKey] = useState('');
@@ -50,13 +52,14 @@ export default function StrategyOddsFusionPanel({
     teamKey(team), { value: teamKey(team), label: `${team.name} · ${team.competition}` },
   ])).values()], [teams]);
   const selectedTeam = teams.find((team) => teamKey(team) === teamId);
+  const fixtureScope = useMemo(() => mode === 'fixtures' && !scopeIssue && !loading
+    ? strategyFixtureReviewScope(fixtures, fixtureReviewExclusions) : null,
+  [mode, scopeIssue, loading, fixtures, fixtureReviewExclusions]);
   const scoped = useMemo(() => {
     if (scopeIssue || loading) return [];
-    if (mode === 'teams') return selectedTeam ? strategyOddsFixtures([selectedTeam], fixtures) : [];
-    return [...new Map(fixtures.filter((item) => item.status === 'NS'
-      && Number.isFinite(item.kickoffUnix) && item.kickoffUnix * 1000 > Date.now())
-      .map((item) => [item.id, item])).values()];
-  }, [scopeIssue, loading, mode, selectedTeam, fixtures]);
+    if (fixtureScope) return fixtureScope.eligible;
+    return selectedTeam ? strategyOddsFixtures([selectedTeam], fixtures) : [];
+  }, [scopeIssue, loading, fixtureScope, selectedTeam, fixtures]);
   const selected = useMemo(() => scoped.filter((item) => picked.includes(item.id)), [scoped, picked]);
   const visible = useMemo(() => {
     const scopeKeys = new Map(selected.map((item) => [item.id, item.kickoffUnix]));
@@ -150,9 +153,17 @@ export default function StrategyOddsFusionPanel({
         {scopeIssue ? <Text accessibilityRole="alert" style={styles.error}>{scopeIssue}</Text>
           : loading ? <ActivityIndicator accessibilityLabel="Loading strategy results" />
           : <>
-            <Text style={styles.note}>{mode === 'teams'
-              ? `${teamOptions.length} strategy teams. Upcoming fixtures are limited to the Builder’s loaded seven-day feed.`
-              : 'Qualifying fixtures from the Builder’s loaded leagues and upcoming feed.'}</Text>
+            <Text style={styles.note}>{fixtureScope
+              ? `${fixtureScope.eligible.length + fixtureScope.unavailable.length} Builder fixtures · ${scoped.length} available for odds review`
+              : `${teamOptions.length} strategy teams. Upcoming fixtures are limited to the Builder’s loaded seven-day feed.`}</Text>
+            {fixtureScope && fixtureScope.unavailable.length > 0 ? <>
+              <Pressable accessibilityRole="button" accessibilityState={{ expanded: showUnavailable }}
+                onPress={() => setShowUnavailable((open) => !open)}>
+                <Text style={styles.action}>{showUnavailable ? 'Hide' : 'Show'} unavailable fixtures ({fixtureScope.unavailable.length})</Text>
+              </Pressable>
+              {showUnavailable ? fixtureScope.unavailable.map(({ fixture, reason }) =>
+                <Text key={fixture.id} style={styles.note}>{fixtureName(fixture)} · {fixture.competition.name} · {reason}</Text>) : null}
+            </> : null}
             {mode === 'teams' && teamOptions.length > 0 ? <FilterDropdown label="Strategy team"
               value={teamId} emptyLabel="Choose a team" options={teamOptions}
               onChange={(value) => { resetOdds(); setPicked([]); setTeamId(value); }} /> : null}
