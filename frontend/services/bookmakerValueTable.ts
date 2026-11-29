@@ -43,14 +43,14 @@ function appendReferenceSteps(
       result: metrics.oddsDifference == null ? 'Unavailable' : displaySigned(metrics.oddsDifference),
     },
     {
-      id: `${prefix}-value`, label: `${label} value`,
-      calculation: `${probability}% - ${bookImplied}%`,
-      result: `${displaySigned(metrics.valuePp)} pp`, tone,
+      id: `${prefix}-value`, label: `${label} value relative to bookmaker (%)`,
+      calculation: `((${probability}% - ${bookImplied}%) / ${bookImplied}%) x 100`,
+      result: `${displaySigned(metrics.valueRelativePct)}%`, tone,
     },
     {
-      id: `${prefix}-shortfall`, label: `${label} relative shortfall`,
-      calculation: `min(${metrics.valuePp} pp, 0)`,
-      result: `${metrics.shortfallPp.toFixed(4)} pp`,
+      id: `${prefix}-shortfall`, label: `${label} relative shortfall (%)`,
+      calculation: `min(${metrics.valueRelativePct}%, 0)`,
+      result: `${metrics.shortfallRelativePct.toFixed(4)}%`,
       tone: metrics.shortfallPp < 0 ? 'negative' : undefined,
     },
     {

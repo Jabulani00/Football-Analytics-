@@ -140,9 +140,9 @@ function ComparisonTable({
           {metrics ? <>
             <Text style={styles.text}>Fair {displayProbability(metrics.probability)}</Text>
             <Text style={[styles.emphasis, metrics.valuePp < 0 && styles.negative, metrics.valuePp > 0 && styles.positive]}>
-              {displaySigned(metrics.valuePp)} pp
+              Value {displaySigned(metrics.valueRelativePct)}%
             </Text>
-            <Text style={styles.note}>Shortfall {metrics.shortfallPp.toFixed(4)} pp</Text>
+            <Text style={styles.note}>Shortfall {metrics.shortfallRelativePct.toFixed(4)}%</Text>
           </> : <Text style={styles.note}>Unavailable</Text>}
         </View>)}
       </View>)}
@@ -188,8 +188,11 @@ function OfferDetail({
       {' · '}captured {time(machine.reference.capturedAt)}.
     </Text> : null}
     <Text style={styles.note}>
-      Calculations use full precision; displayed results are rounded. Value and shortfall are in
-      percentage points (pp); benchmark EV is a percentage. Units are hypothetical per unit staked.
+      Calculations use full precision; displayed results are rounded. Value and shortfall are percentages
+      relative to the selected bookmaker&apos;s implied probability. Value equals benchmark EV under this
+      definition. Reference 1 uses Pinnacle&apos;s complete margin-free market; Reference 2 uses your MM input.
+      EV is estimated net return per 100 units staked under that reference, not a guaranteed result.
+      Units are hypothetical per unit staked.
     </Text>
     <View role="table" accessibilityLabel="Calculation steps" style={[styles.table, styles.detailTable]}>
       <View role="row" style={styles.tableHeader}>
@@ -310,8 +313,8 @@ export default function BookmakerValueReview({
   return <View style={styles.container}>
     <SectionLabel>Reference Value &amp; Relative Shortfall</SectionLabel>
     <Text style={styles.note}>
-      Pinnacle is a closing-mode benchmark, not a live offer or ground truth. Value is reference probability
-      minus the selected book&apos;s raw implied probability. Shortfall is hypothetical, not proof of wrongdoing.
+      Pinnacle is a closing-mode benchmark, not a live offer or ground truth. Value (%) is the reference probability minus the selected book&apos;s implied probability,
+      divided by that bookmaker implied probability and multiplied by 100. It equals benchmark EV. Shortfall is hypothetical, not proof of wrongdoing.
       No result automatically qualifies a bet. Quote freshness is not established by the five-minute fixture match.
     </Text>
     <Pressable accessibilityRole="button" disabled={betway.status === 'loading' || live.events.length === 0}
