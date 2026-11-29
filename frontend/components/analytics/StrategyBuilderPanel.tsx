@@ -1,3 +1,6 @@
+import StrategyOddsFusionPanel from '@/components/analytics/StrategyOddsFusionPanel';
+import type { StrategyOddsTeam } from '@/services/strategyOddsFusion';
+import type { BetSlipLeg } from '@/types/analytics';
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Platform } from 'react-native';
@@ -203,7 +206,17 @@ function PowerDynamicsInBuilder() {
   );
 }
 
-export default function StrategyBuilderPanel() {
+export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }: {
+  selectedLegs?: readonly BetSlipLeg[];
+  onToggleLeg?: (leg: BetSlipLeg) => void;
+} = {}) {
+  const [showOddsFusion, setShowOddsFusion] = useState(false);
+  const [singleOddsResults, setSingleOddsResults] = useState<{
+    mode: 'stat' | 'results'; teams: StrategyOddsTeam[];
+  } | null>(null);
+  const onSingleOddsResults = useCallback((mode: 'stat' | 'results', teams: StrategyOddsTeam[]) => {
+    setSingleOddsResults({ mode, teams });
+  }, []);
   const { width } = useWindowDimensions();
   const narrow = width < 720;
   const wide = width >= 1024;
@@ -676,6 +689,30 @@ export default function StrategyBuilderPanel() {
   return (
     <View style={[styles.layout, wide && styles.layoutRow]}>
       <HelpModal visible={showHelp} onClose={closeHelp} />
+      {showOddsFusion ? <StrategyOddsFusionPanel
+        mode={callMode === 'single' ? 'teams' : resultMode}
+        strategyName={saved.find((item) => item.id === activeId)?.name}
+        teams={callMode === 'single'
+          ? (singleOddsResults?.mode === singleMode ? singleOddsResults.teams : [])
+            .filter((row) => inParent(row.competition, row.teamId, row.name))
+          : filtered.map((row) => ({ name: row.team, teamId: row.teamId, competition: row.competition }))}
+        fixtures={callMode !== 'single' && resultMode === 'fixtures'
+          ? fxFiltered.filter(({ fx, homeEvals, awayEvals }) =>
+              fixtureCompIds.has(fx.competition.id) && (!childOfId ||
+                (homeEvals.length === 0 || inParent(fx.competition.name, fx.home.id, fx.home.name)) &&
+                (awayEvals.length === 0 || inParent(fx.competition.name, fx.away.id, fx.away.name))))
+            .map(({ fx }) => fx)
+          : up.fixtures}
+        scopeIssue={callMode === 'power'
+          ? 'Open a Peg, Single, or Combo result to compare its teams and fixtures.'
+          : childOfId && (!parentStrategy || parentStrategy.config.parentId)
+            ? 'The parent scope of this strategy could not be verified.'
+            : up.error ? 'The upcoming fixture feed is unavailable.' : undefined}
+        loading={loading || up.loading || (callMode === 'single' && singleOddsResults?.mode !== singleMode)}
+        selectedLegs={selectedLegs}
+        onToggleLeg={onToggleLeg}
+        onClose={() => setShowOddsFusion(false)}
+      /> : null}
       {!wide ? aside : null}
       <View style={styles.main}>
       <View style={styles.header}>
@@ -717,6 +754,9 @@ export default function StrategyBuilderPanel() {
       <View style={styles.callRow}>
         <Pressable accessibilityRole="button" accessibilityState={{ selected: callMode === 'power' }} onPress={() => switchCall('power')} style={[styles.callBtn, callMode === 'power' && styles.callBtnOn]}>
           <Text style={[styles.callBtnText, callMode === 'power' && styles.callBtnTextOn]}>Power dynamics</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" onPress={() => setShowOddsFusion(true)} style={styles.callBtn}>
+          <Text style={styles.callBtnText}>Odds Fusion</Text>
         </Pressable>
       </View>
       <Text style={styles.callHint}>
@@ -868,7 +908,7 @@ export default function StrategyBuilderPanel() {
           </View>
           {singleMode === 'stat' ? (
             <>
-              <SingleStatLeaderboard key={singleKey} narrow={narrow} bundles={bundles} upcoming={upcoming} loading={loading} initial={initialSingle} onConfig={onSingleConfig} inParent={inParent} charLookup={charLookup} />
+              <SingleStatLeaderboard key={singleKey} narrow={narrow} bundles={bundles} upcoming={upcoming} loading={loading} initial={initialSingle} onConfig={onSingleConfig} onOddsResults={onSingleOddsResults} inParent={inParent} charLookup={charLookup} />
               <SingleSaveBar
                 saving={saving}
                 draftName={draftName}
@@ -883,7 +923,7 @@ export default function StrategyBuilderPanel() {
               />
             </>
           ) : (
-            <LastResultsExplorer narrow={narrow} bundles={bundles} upcoming={upcoming} loading={loading} charLookup={charLookup} />
+            <LastResultsExplorer narrow={narrow} bundles={bundles} upcoming={upcoming} loading={loading} charLookup={charLookup} onOddsResults={onSingleOddsResults} />
           )}
         </>
       )}
@@ -1716,7 +1756,7 @@ function EvalRow({ ev, breakdown, rfs, recentForm }: { ev: TeamEval; breakdown?:
  * each shows its recent games and its next fixture. Reuses the season fixtures
  * already loaded for the Rule engine.
  */
-function LastResultsExplorer({ narrow, bundles, upcoming, loading, charLookup }: { narrow: boolean; bundles: LeagueBundle[]; upcoming: UpcomingLite[]; loading: boolean; charLookup?: (competition: string, team: string) => TeamCharacterRead | null }) {
+function LastResultsExplorer({ narrow, bundles, upcoming, loading, charLookup, onOddsResults }: { narrow: boolean; bundles: LeagueBundle[]; upcoming: UpcomingLite[]; loading: boolean; onOddsResults?: (mode: 'stat' | 'results', teams: StrategyOddsTeam[]) => void; charLookup?: (competition: string, team: string) => TeamCharacterRead | null }) {
   const [typeKey, setTypeKey] = useState('btts');
   const [windowN, setWindowN] = useState(5);
   const [league, setLeague] = useState(ALL);
@@ -1747,6 +1787,10 @@ function LastResultsExplorer({ narrow, bundles, upcoming, loading, charLookup }:
     out.sort((a, c) => c.rate - a.rate || c.hits - a.hits || a.team.localeCompare(c.team));
     return out;
   }, [bundles, league, windowN, def, query, upcoming]);
+
+  useEffect(() => {
+    onOddsResults?.('results', rows.map((row) => ({ name: row.team, teamId: row.teamId, competition: row.competition })));
+  }, [onOddsResults, rows]);
 
   return (
     <View style={styles.builderCard}>
@@ -1799,7 +1843,7 @@ function LastResultsExplorer({ narrow, bundles, upcoming, loading, charLookup }:
  * across the loaded leagues, every team ranked highest → lowest by its value.
  * No grades, no thresholds — just the number, with each team's next fixture.
  */
-function SingleStatLeaderboard({ narrow, bundles, upcoming, loading, initial, onConfig, inParent, charLookup }: { narrow: boolean; bundles: LeagueBundle[]; upcoming: UpcomingLite[]; loading: boolean; initial?: Partial<SingleState>; onConfig?: (s: SingleState) => void; inParent?: (competition: string, teamId: number | null, team: string) => boolean; charLookup?: (competition: string, team: string) => TeamCharacterRead | null }) {
+function SingleStatLeaderboard({ narrow, bundles, upcoming, loading, initial, onConfig, inParent, charLookup, onOddsResults }: { narrow: boolean; bundles: LeagueBundle[]; upcoming: UpcomingLite[]; loading: boolean; initial?: Partial<SingleState>; onConfig?: (s: SingleState) => void; inParent?: (competition: string, teamId: number | null, team: string) => boolean; onOddsResults?: (mode: 'stat' | 'results', teams: StrategyOddsTeam[]) => void; charLookup?: (competition: string, team: string) => TeamCharacterRead | null }) {
   const families = useMemo(() => singleStatFamilies(), []);
   const [family, setFamily] = useState(initial?.family ?? families[0]?.value ?? 'ordinary');
   const fam = families.find((f) => f.value === family) ?? families[0];
@@ -1833,6 +1877,10 @@ function SingleStatLeaderboard({ narrow, bundles, upcoming, loading, initial, on
     if (minValue.trim() === '' || !Number.isFinite(n)) return ranked;
     return ranked.filter((r) => (cmp === 'gte' ? r.value >= n : r.value <= n));
   }, [bundles, league, family, methodId, period, window, cmp, minValue, inParent]);
+
+  useEffect(() => {
+    onOddsResults?.('stat', rows.map((row) => ({ name: row.team, teamId: row.teamId, competition: row.competition })));
+  }, [onOddsResults, rows]);
 
   return (
     <View style={styles.builderCard}>
