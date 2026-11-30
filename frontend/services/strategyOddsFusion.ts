@@ -44,12 +44,29 @@ function isTeam(side: Fixture['home'], team: StrategyOddsTeam): boolean {
   return sameTeam(team.name, side.name);
 }
 
+function isUpcoming(fixture: Fixture, now: number): boolean {
+  return fixture.status === 'NS' && Number.isFinite(fixture.kickoffUnix) && fixture.kickoffUnix * 1_000 > now;
+}
+
+/** Keep every Builder result visible, with a reason when review is unavailable. */
+export function strategyFixtureReviewScope(
+  fixtures: readonly Fixture[], exclusions: ReadonlyMap<number, string> | undefined, now = Date.now(),
+): { eligible: Fixture[]; unavailable: { fixture: Fixture; reason: string }[] } {
+  const eligible: Fixture[] = [];
+  const unavailable: { fixture: Fixture; reason: string }[] = [];
+  for (const fixture of new Map(fixtures.map((item) => [item.id, item])).values()) {
+    const reason = exclusions?.get(fixture.id) ?? (isUpcoming(fixture, now) ? null : 'Fixture is no longer upcoming');
+    if (reason) unavailable.push({ fixture, reason });
+    else eligible.push(fixture);
+  }
+  return { eligible, unavailable };
+}
+
 /** Scope upcoming fixtures to the Builder results using provider team IDs first. */
 export function strategyOddsFixtures(teams: readonly StrategyOddsTeam[], fixtures: readonly Fixture[], now = Date.now()): Fixture[] {
   const seen = new Set<number>();
   return fixtures.filter((fixture) => {
-    if (seen.has(fixture.id) || fixture.status !== 'NS'
-      || !Number.isFinite(fixture.kickoffUnix) || fixture.kickoffUnix * 1_000 <= now) return false;
+    if (seen.has(fixture.id) || !isUpcoming(fixture, now)) return false;
     const matches = teams.some((team) => {
       const competitionMatches = hasTeamId(team.competitionId) && hasTeamId(fixture.competition.id)
         ? team.competitionId === fixture.competition.id
