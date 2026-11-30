@@ -115,6 +115,35 @@ check(
   scoreCallFixture('h2h-never-t1::wrong', table[0], table[1], table, { matches: wins })?.percent === 100,
 );
 check(
+  'no H2H skips T1 has never beaten T2',
+  scoreCallFixture('zidane-never-beat::tick', table[0], table[1], table, { matches: [] }) == null &&
+    scoreCallFixture('h2h-never-t1::wrong', table[0], table[1], table, { matches: [] }) == null,
+);
+check(
+  'no H2H still calls the option that asks for no meetings',
+  scoreCallFixture('bookie2-no-meetings::tick', table[0], table[1], table, { matches: [] })?.percent === 100,
+);
+const awayHosted: SeasonMatch[] = [{ homeId: 2, awayId: 1, homeGoals: 1, awayGoals: 0, unix: 3 }];
+check(
+  'never beaten at home ignores the away side’s home games',
+  scoreCallFixture('h2h-unbeaten-home::tick', table[0], table[1], table, { matches: awayHosted }) == null &&
+    scoreCallFixture('h2h-unbeaten-home::wrong', table[0], table[1], table, { matches: awayHosted }) == null,
+);
+const homeHeld: SeasonMatch[] = [
+  { homeId: 1, awayId: 2, homeGoals: 2, awayGoals: 0, unix: 4 },
+  { homeId: 2, awayId: 1, homeGoals: 0, awayGoals: 1, unix: 5 },
+];
+check(
+  'never beaten at home uses only the side playing at home',
+  scoreCallFixture('zidane-unbeaten-home::tick', table[0], table[1], table, { matches: homeHeld })?.percent === 100 &&
+    (scoreCallFixture('zidane-unbeaten-home::tick', table[0], table[1], table, { matches: homeHeld })?.reason ?? '').includes('Top has never been beaten at home') &&
+    !(scoreCallFixture('zidane-unbeaten-home::tick', table[0], table[1], table, { matches: homeHeld })?.reason ?? '').includes('Close has never been beaten at home'),
+);
+check(
+  'never beaten away uses only the side playing away',
+  scoreCallFixture('zidane-unbeaten-away::tick', table[0], table[1], table, { matches: homeHeld })?.percent === 0,
+);
+check(
   'a stronger neighbour is a compliant match',
   scoreCallAspect('compliant-stronger', table[0], table)?.percent === 100,
 );

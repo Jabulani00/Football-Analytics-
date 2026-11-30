@@ -172,11 +172,10 @@ function unbeatenAspect(
     functionId,
     label: home ? 'has never been beaten at home' : 'has never been beaten away',
     detail: home
-      ? 'The home side has never been beaten at home.'
-      : 'The away side has never been beaten away.',
+      ? 'Only the side playing at home in this fixture. Their home meetings must exist, and they must be unbeaten in them.'
+      : 'Only the side playing away in this fixture. Their away meetings must exist, and they must be unbeaten in them.',
     needsFixtures: true,
     binary: true,
-    pair: true,
     measure: 'venue-unbeaten',
     token,
   });
@@ -1741,7 +1740,7 @@ function scoreImportance(row: MeasureRow, table: MeasureRow[], token: string, co
   if (head === 'imbangi') {
     const side = parts[1] === 'tail' ? read.imbangiTail : read.imbangiAhead;
     const grade = parts[2];
-    if (!side) return noted(fit(0, 'No neighbour'));
+    if (!side) return null;
     const on = grade ? side.grade === grade : side.fits;
     const word = side.fits
       ? `Imbangi · a win lands at #${side.landed}${side.grade ? ` · ${side.grade}` : ''}`
@@ -1900,9 +1899,9 @@ export function scoreMeasure(
     if (token === 'none') {
       return fit(games.length === 0 ? 100 : 0, games.length === 0 ? `No meeting with ${other.name}` : `${games.length} meetings with ${other.name}`);
     }
+    if (games.length === 0) return null;
     if (stronger !== true) return fit(0, `Not the stronger side against ${other.name}`);
     if (token === 'never') {
-      if (games.length === 0) return fit(0, `No meeting with ${other.name}`);
       return fit(wins === 0 ? 100 : 0, wins === 0 ? `No win against ${other.name} in ${games.length}` : `${wins} win${wins === 1 ? '' : 's'} against ${other.name}`);
     }
     return fit(wins > 0 ? 100 : 0, wins > 0 ? `${wins} win${wins === 1 ? '' : 's'} against ${other.name}` : `No win against ${other.name}`);
@@ -2380,13 +2379,17 @@ export function scoreMeasure(
     const fixture = context?.fixture;
     if (!fixture) return null;
     const sideId = token === 'home' ? fixture.homeId : fixture.awayId;
+    if (row.teamId !== sideId) return null;
     const games = recentMeetings(matches, fixture.homeId, fixture.awayId).filter((game) =>
       token === 'home' ? game.homeId === sideId : game.awayId === sideId,
     );
+    if (games.length === 0) return null;
     const place = token === 'home' ? 'at home' : 'away';
-    if (games.length === 0) return fit(0, `No ${token} H2H in the last 5`);
     const losses = games.filter((game) => outcomeOn(game, sideId) === 'L').length;
-    return fit(losses === 0 ? 100 : 0, losses === 0 ? `has never been beaten ${place}` : `has been beaten ${place}`);
+    return fit(
+      losses === 0 ? 100 : 0,
+      losses === 0 ? `${row.name} has never been beaten ${place}` : `${row.name} has been beaten ${place}`,
+    );
   }
 
   if (measure === 'lens') {
