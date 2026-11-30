@@ -1,14 +1,19 @@
 /**
- * Fixture measurement — probability checker for Strategy Builder (Skeleton).
+ * Fixture measurement — Strategy Builder (Skeleton) probability checker.
  *
- * Sidecar scorer: reads the same league exports / character engines the Builder
- * already uses, awards component points across seven peg graders, and never
- * touches listing / evaluateStrategy sort contracts.
+ * Left tools → right strategy hits → register the score → seven peg graders.
+ * Sidecar only: never touches listing / evaluateStrategy sort contracts.
  *
- * Round 1 market: Full time · BTTS Yes.
+ * Round 1 market: Full time · BTTS Yes (goals ↑ approach).
  */
+import type { RawFixture } from '@/services/oddAlerts';
 import type { TeamStatRow, TeamStatsExport } from '@/types/data';
 import { COMPLIANCE_THRESHOLDS } from '@/utils/compliance';
+import { differenceDaBand } from '@/utils/daBands';
+import { buildHomeAwayDominance, buildHalfDominance, type DominanceRow } from '@/utils/dominance';
+import { buildLeagueStatTable, type LeagueStatSide } from '@/utils/leagueStats';
+import { resultFilter, recentResultStat } from '@/utils/lastResults';
+import { buildOppositeStats, type OppositeRow } from '@/utils/oppositeStats';
 import {
   MIN_GAMES_OVERALL,
   MIN_GAMES_PER_VENUE,
@@ -16,10 +21,11 @@ import {
   characterFor,
   levelForAvgM1,
   strategyFor,
-  type CharColour,
+  type CharLevel,
   type StatsCharacter,
   type StrategyLetter,
 } from '@/utils/statsCharacters';
+import { teamResultsFromFixtures, type TeamResult } from '@/utils/teamResults';
 
 /* ----------------------------------------------------------------- market */
 
@@ -30,6 +36,8 @@ export const MEASUREMENT_MARKETS: { value: MeasurementMarket; label: string; pre
 
 /** Green compliance cut-off — "65 or more" in the strategy notes. */
 export const BTTS_PROB_FLOOR = COMPLIANCE_THRESHOLDS.green;
+
+export type GoalsApproach = 'up' | 'down';
 
 /* ----------------------------------------------------------------- peg groups */
 
@@ -44,55 +52,25 @@ export type PegGroupId =
 
 export type PegGroupDef = {
   id: PegGroupId;
-  /** 1 = highest importance (more default points). */
   rank: 1 | 2 | 3 | 4 | 5 | 6 | 7;
   label: string;
   short: string;
   note: string;
 };
 
-/** Seven graders — group 1 carries the most system points, group 7 the least. */
+/** Seven graders — Gr1 = 7 pts … Gr7 = 1 pt (system). */
 export const PEG_GROUPS: PegGroupDef[] = [
-  {
-    id: 'league_prob', rank: 1, short: 'League · prob',
-    label: 'League / probability core',
-    note: 'Home BTTS% (home) and Away BTTS% (away) each clear the 65% floor.',
-  },
-  {
-    id: 'characters', rank: 2, short: 'Characters',
-    label: 'Characters favour BTTS',
-    note: 'Sc × Conc characters and the BTTS mix / strategy letter.',
-  },
-  {
-    id: 'limiting', rank: 3, short: 'Limiting',
-    label: 'Limiting stats',
-    note: 'Sc↑ / Conc↑ support BTTS; Sc↓ / FTS↑ / CS↑ suppress it.',
-  },
-  {
-    id: 'da_power', rank: 4, short: 'DA · power',
-    label: 'DA / power dynamics',
-    note: 'Placeholder Round 1 — reserved for stronger/CS opponent reads.',
-  },
-  {
-    id: 'enhancer', rank: 5, short: 'Enhancer',
-    label: 'Strategy enhancer',
-    note: 'Overall BTTS abundance and league-leaning support.',
-  },
-  {
-    id: 'last5', rank: 6, short: 'Last 5',
-    label: 'Recent · last 5',
-    note: 'Last-5 BTTS% for both sides supports the narrative.',
-  },
-  {
-    id: 'half_relation', rank: 7, short: '1H ↔ 2H',
-    label: '1H / 2H relation',
-    note: 'Half-time BTTS lean aligns with the full-time call.',
-  },
+  { id: 'league_prob', rank: 1, short: 'League · prob', label: 'League / probability core', note: 'Home BTTS% (home) and Away BTTS% (away) each clear the 65% floor.' },
+  { id: 'characters', rank: 2, short: 'Characters', label: 'Characters favour BTTS', note: 'Sc × Conc characters and the BTTS mix / strategy letter.' },
+  { id: 'limiting', rank: 3, short: 'Limiting', label: 'Limiting stats', note: 'Sc↑ / Conc↑ support BTTS; Sc↓ / FTS↑ / CS↑ suppress it.' },
+  { id: 'da_power', rank: 4, short: 'DA · tools', label: 'DA optimisation', note: 'Home/Away · 1H/2H dominance, opposite pairs, colour lean.' },
+  { id: 'enhancer', rank: 5, short: 'Enhancer', label: 'Strategy enhancer', note: 'Overall BTTS, trigger, allowing, concoction.' },
+  { id: 'last5', rank: 6, short: 'Last 5', label: 'Recent · last 5 / last game', note: 'Last-5 and last-game narrative support.' },
+  { id: 'half_relation', rank: 7, short: '1H ↔ 2H', label: '1H / 2H relation', note: 'Half BTTS lean + half-dominance relation.' },
 ];
 
 export const PEG_GROUP_BY_ID = Object.fromEntries(PEG_GROUPS.map((g) => [g.id, g])) as Record<PegGroupId, PegGroupDef>;
 
-/** System default weights — rank 1 → 7 pts … rank 7 → 1 pt. */
 export const SYSTEM_WEIGHTS: Record<PegGroupId, number> = {
   league_prob: 7,
   characters: 6,
@@ -104,18 +82,15 @@ export const SYSTEM_WEIGHTS: Record<PegGroupId, number> = {
 };
 
 export type PointMode = 'system' | 'manual';
-
 export type PegWeights = Record<PegGroupId, number>;
 
 export function systemWeights(): PegWeights {
   return { ...SYSTEM_WEIGHTS };
 }
-
 export function clampWeight(n: number): number {
   if (!Number.isFinite(n) || n < 0) return 0;
   return Math.min(20, Math.round(n * 10) / 10);
 }
-
 export function resolveWeights(mode: PointMode, manual: PegWeights | null | undefined): PegWeights {
   if (mode === 'manual' && manual) {
     const out = systemWeights();
@@ -124,12 +99,21 @@ export function resolveWeights(mode: PointMode, manual: PegWeights | null | unde
   }
   return systemWeights();
 }
-
 export function maxPoints(weights: PegWeights): number {
   return PEG_GROUPS.reduce((s, g) => s + (weights[g.id] ?? 0), 0);
 }
 
-/* ----------------------------------------------------------------- team snapshot */
+/* ----------------------------------------------------------------- snapshots */
+
+export type StatRead = {
+  key: string;
+  label: string;
+  value: number | null;
+  /** League average when known. */
+  leagueAvg: number | null;
+  side: LeagueStatSide | null;
+  raw?: boolean;
+};
 
 export type SideSnapshot = {
   team: string;
@@ -137,18 +121,32 @@ export type SideSnapshot = {
   overallMp: number | null;
   homeMp: number | null;
   awayMp: number | null;
-  /** Venue-relevant BTTS% for FT BTTS: home team uses home table, away uses away. */
   venueBtts: number | null;
   overallBtts: number | null;
   last5Btts: number | null;
   htBtts: number | null;
+  h2Btts: number | null;
   scAvg: number | null;
   concAvg: number | null;
   scPct: number | null;
   concPct: number | null;
   ftsPct: number | null;
   csPct: number | null;
+  avgGoals: number | null;
+  ppg: number | null;
+  scoredFirst: number | null;
+  /** Sc* 1H share of FT scoring (0–100). */
+  sc1hShare: number | null;
+  sc2hShare: number | null;
+  conc1hShare: number | null;
+  conc2hShare: number | null;
+  scLevel: CharLevel | null;
+  concLevel: CharLevel | null;
   character: StatsCharacter | null;
+  lastGameBtts: boolean | null;
+  lastGameScored: boolean | null;
+  lastGameConceded: boolean | null;
+  last5ScPct: number | null;
 };
 
 export type Eligibility = {
@@ -170,12 +168,80 @@ export function eligibilityOf(side: SideSnapshot): Eligibility {
   return { ok: overallOk && homeOk && awayOk, overallOk, homeOk, awayOk, reasons };
 }
 
-/* ----------------------------------------------------------------- hits / groups */
+/* ----------------------------------------------------------------- left / right boards */
+
+export type ToolFlag = {
+  id: string;
+  label: string;
+  ok: boolean;
+  detail: string;
+};
+
+/** Left side — Tools (M1/M2 reads, league avg, DA, scoring/conceding trees). */
+export type LeftToolsBoard = {
+  method: 'method1';
+  homeStats: StatRead[];
+  awayStats: StatRead[];
+  scoringHome: StatRead[];
+  scoringAway: StatRead[];
+  concedingHome: StatRead[];
+  concedingAway: StatRead[];
+  daHomeAway: ToolFlag[];
+  daHalves: ToolFlag[];
+  opposites: ToolFlag[];
+};
+
+/** Right side — strategy layer. */
+export type RightStrategyBoard = {
+  enhanced: ToolFlag[];
+  concoction: ToolFlag[];
+  trigger: ToolFlag[];
+  allowing: ToolFlag[];
+  hunger: ToolFlag[];
+  scarcity: ToolFlag[];
+  limiting: ToolFlag[];
+  colourVerification: ToolFlag[];
+};
+
+export type RegisterScore = {
+  approach: GoalsApproach;
+  label: string;
+  note: string;
+  /** Accumulated strategy hits that backed the approach. */
+  hits: number;
+  possible: number;
+};
+
+/** Page 2 · Full-time Rule 1 — 14 paired slots. */
+export type Rule1SlotId =
+  | 'ft_home'
+  | 'ft_away'
+  | 'h1_home'
+  | 'h1_away'
+  | 'h2_home'
+  | 'h2_away'
+  | 'last5_home'
+  | 'last5_away'
+  | 'last_game_home'
+  | 'last_game_away'
+  | 'half_rel_home'
+  | 'half_rel_away'
+  | 'char_mix_home'
+  | 'char_mix_away';
+
+export type Rule1Slot = {
+  id: Rule1SlotId;
+  n: number;
+  label: string;
+  side: 'home' | 'away' | 'pair';
+  ok: boolean;
+  detail: string;
+  valueText: string;
+};
 
 export type ComponentHit = {
   id: string;
   label: string;
-  /** Raw fraction of the group's weight this hit contributes (0–1). */
   share: number;
   detail: string;
   ok: boolean;
@@ -191,15 +257,19 @@ export type GroupScore = {
 export type FixtureMeasurement = {
   market: MeasurementMarket;
   preferredMarket: string;
+  approach: GoalsApproach;
   home: SideSnapshot;
   away: SideSnapshot;
   homeGate: Eligibility;
   awayGate: Eligibility;
   eligible: boolean;
+  left: LeftToolsBoard;
+  right: RightStrategyBoard;
+  register: RegisterScore;
+  rule1: Rule1Slot[];
   groups: GroupScore[];
   total: number;
   max: number;
-  /** 0–100 probability-style strength from earned / max. */
   strengthPct: number;
   strategyLetter: StrategyLetter | null;
   characterMixNote: string | null;
@@ -211,9 +281,14 @@ export type MeasureFixtureInput = {
   homeId?: number | null;
   awayName: string;
   awayId?: number | null;
+  competition?: string;
   stats: TeamStatsExport | null | undefined;
+  /** Season fixtures for last-game / recent reads (optional). */
+  fixtures?: RawFixture[] | null;
   market?: MeasurementMarket;
   weights?: PegWeights;
+  /** Override registered approach; default goals ↑ for FT BTTS. */
+  approach?: GoalsApproach;
 };
 
 /* ----------------------------------------------------------------- helpers */
@@ -238,11 +313,114 @@ function findRow(rows: TeamStatRow[] | undefined, name: string, teamId?: number 
   return rows.find((r) => teamKey(String(r.team_name)) === key);
 }
 
+function round1(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+
+function shareOf(part: number | null, whole: number | null): number | null {
+  if (part == null || whole == null || whole <= 0) return null;
+  return Math.round((100 * part) / whole);
+}
+
+function leagueSideFor(
+  stats: TeamStatsExport,
+  tableKey: string,
+  leagueKey: string,
+  statKey: string,
+  team: string,
+): { avg: number | null; side: LeagueStatSide | null } {
+  const table = buildLeagueStatTable({
+    statKey,
+    teamRows: stats.tables[tableKey] ?? [],
+    leagueRow: stats.tables[leagueKey]?.[0] ?? null,
+  });
+  if (!table) return { avg: null, side: null };
+  const row = table.rows.find((r) => teamKey(r.team) === teamKey(team));
+  return { avg: table.average?.value ?? null, side: row?.side ?? null };
+}
+
+function readStat(
+  stats: TeamStatsExport,
+  tableKey: string,
+  leagueKey: string,
+  team: string,
+  teamId: number | null | undefined,
+  key: string,
+  label: string,
+  raw?: boolean,
+): StatRead {
+  const row = findRow(stats.tables[tableKey], team, teamId);
+  const value = cellNum(row, key);
+  const { avg, side } = leagueSideFor(stats, tableKey, leagueKey, key, team);
+  return { key, label, value, leagueAvg: avg, side, raw };
+}
+
+function daFlagsFrom(rows: DominanceRow[], labelA: string, labelB: string, prefix: string): ToolFlag[] {
+  const interesting = rows.filter((r) => r.side === 'a' || r.side === 'b').slice(0, 6);
+  if (!interesting.length) {
+    return [{ id: `${prefix}_none`, label: `${prefix} DA`, ok: false, detail: 'no Home/Away or half split on graded stats' }];
+  }
+  return interesting.map((r) => {
+    const winner = r.side === 'a' ? labelA : labelB;
+    const band = differenceDaBand(r.measure);
+    return {
+      id: `${prefix}_${r.key}`,
+      label: `${r.label} · ${winner}`,
+      ok: band === 'da' || band === 'lean',
+      detail: r.measure == null
+        ? `${labelA} ${r.a ?? '—'} · ${labelB} ${r.b ?? '—'}`
+        : `Δ${Math.round(r.measure)}${r.pctBased ? '%' : ''} · ${band} · ${labelA} ${r.a ?? '—'} / ${labelB} ${r.b ?? '—'}`,
+    };
+  });
+}
+
+function oppositeFlags(row: OppositeRow | undefined, who: string): ToolFlag[] {
+  if (!row) {
+    return [{ id: `opp_${who}`, label: `${who} opposites`, ok: false, detail: 'no opposite row' }];
+  }
+  const flags: ToolFlag[] = [{
+    id: `opp_trigger_${who}`,
+    label: `${who} trigger (Sc/m & Conc/m ≥ 1)`,
+    ok: row.trigger,
+    detail: `Sc/m ${row.scAvg?.toFixed(2) ?? '—'} · Conc/m ${row.concAvg?.toFixed(2) ?? '—'}`,
+  }];
+  for (const p of row.pairs) {
+    flags.push({
+      id: `opp_${who}_${p.aLabel}`,
+      label: `${who} ${p.aLabel}↔${p.bLabel}`,
+      ok: p.isDA || p.allocation === 'borderline',
+      detail: p.difference == null
+        ? 'n/a'
+        : `Δ${Math.round(p.difference)}% · ${p.allocation}${p.isDA ? ' · DA' : ''}`,
+    });
+  }
+  return flags;
+}
+
+function lastGameFromFixtures(
+  fixtures: RawFixture[] | null | undefined,
+  teamId: number | null | undefined,
+): Pick<SideSnapshot, 'lastGameBtts' | 'lastGameScored' | 'lastGameConceded' | 'last5ScPct'> {
+  if (teamId == null || !fixtures?.length) {
+    return { lastGameBtts: null, lastGameScored: null, lastGameConceded: null, last5ScPct: null };
+  }
+  const results: TeamResult[] = teamResultsFromFixtures(fixtures, teamId);
+  const last = results[0];
+  const last5 = recentResultStat(results, 'scored', 5);
+  return {
+    lastGameBtts: last ? resultFilter('btts').hit(last) : null,
+    lastGameScored: last ? resultFilter('scored').hit(last) : null,
+    lastGameConceded: last ? resultFilter('conceded').hit(last) : null,
+    last5ScPct: last5.games ? last5.rate : null,
+  };
+}
+
 function snapshotFromStats(
   stats: TeamStatsExport,
   name: string,
   teamId: number | null | undefined,
   venue: 'home' | 'away',
+  fixtures?: RawFixture[] | null,
 ): SideSnapshot {
   const overall = findRow(stats.tables['ordinary_ft_overall'], name, teamId);
   const home = findRow(stats.tables['ordinary_ft_home'], name, teamId);
@@ -250,9 +428,15 @@ function snapshotFromStats(
   const venueRow = venue === 'home' ? home : away;
   const last5 = findRow(stats.tables['last5_ft_overall'], name, teamId);
   const ht = findRow(stats.tables['ordinary_ht_overall'], name, teamId);
+  const h2 = findRow(stats.tables['ordinary_2h_overall'], name, teamId);
+  const ppgRow = findRow(stats.tables['ppg_ft_overall'], name, teamId);
 
   const scAvg = cellNum(overall, 'sc_avg');
   const concAvg = cellNum(overall, 'conc_avg');
+  const htSc = cellNum(ht, 'sc_avg');
+  const h2Sc = cellNum(h2, 'sc_avg');
+  const htConc = cellNum(ht, 'conc_avg');
+  const h2Conc = cellNum(h2, 'conc_avg');
   const overallMp = cellNum(overall, 'sample_size');
   const homeMp = cellNum(home, 'sample_size');
   const awayMp = cellNum(away, 'sample_size');
@@ -265,6 +449,7 @@ function snapshotFromStats(
   const scLevel = gateOk ? levelForAvgM1(scAvg) : null;
   const concLevel = gateOk ? levelForAvgM1(concAvg) : null;
   const character = scLevel && concLevel ? characterFor(scLevel, concLevel) : null;
+  const last = lastGameFromFixtures(fixtures, teamId);
 
   return {
     team: name,
@@ -276,29 +461,45 @@ function snapshotFromStats(
     overallBtts: cellNum(overall, 'btts_yes'),
     last5Btts: cellNum(last5, 'btts_yes'),
     htBtts: cellNum(ht, 'btts_yes'),
+    h2Btts: cellNum(h2, 'btts_yes'),
     scAvg,
     concAvg,
     scPct: cellNum(overall, 'sc_pct'),
     concPct: cellNum(overall, 'conc_pct'),
     ftsPct: cellNum(overall, 'fts_pct'),
     csPct: cellNum(overall, 'cs_pct'),
+    avgGoals: cellNum(overall, 'avg_goals'),
+    ppg: cellNum(ppgRow, 'ppg'),
+    scoredFirst: cellNum(overall, 'scored_first'),
+    sc1hShare: shareOf(htSc, scAvg),
+    sc2hShare: shareOf(h2Sc, scAvg),
+    conc1hShare: shareOf(htConc, concAvg),
+    conc2hShare: shareOf(h2Conc, concAvg),
+    scLevel,
+    concLevel,
     character,
+    ...last,
   };
 }
 
 function emptySide(name: string, teamId?: number | null): SideSnapshot {
   return {
-    team: name,
-    teamId: teamId ?? null,
+    team: name, teamId: teamId ?? null,
     overallMp: null, homeMp: null, awayMp: null,
-    venueBtts: null, overallBtts: null, last5Btts: null, htBtts: null,
+    venueBtts: null, overallBtts: null, last5Btts: null, htBtts: null, h2Btts: null,
     scAvg: null, concAvg: null, scPct: null, concPct: null, ftsPct: null, csPct: null,
-    character: null,
+    avgGoals: null, ppg: null, scoredFirst: null,
+    sc1hShare: null, sc2hShare: null, conc1hShare: null, conc2hShare: null,
+    scLevel: null, concLevel: null, character: null,
+    lastGameBtts: null, lastGameScored: null, lastGameConceded: null, last5ScPct: null,
   };
 }
 
-function round1(n: number): number {
-  return Math.round(n * 10) / 10;
+function fmtPct(v: number | null): string {
+  return v == null ? '—' : `${Math.round(v)}%`;
+}
+function fmtAvg(v: number | null): string {
+  return v == null ? '—' : v.toFixed(2);
 }
 
 function earnFromHits(weight: number, hits: ComponentHit[]): number {
@@ -307,24 +508,333 @@ function earnFromHits(weight: number, hits: ComponentHit[]): number {
   return round1(Math.min(weight, weight * Math.min(1, share)));
 }
 
-/* ----------------------------------------------------------------- group scorers (FT BTTS) */
+function countOk(flags: ToolFlag[]): { hits: number; possible: number } {
+  return { hits: flags.filter((f) => f.ok).length, possible: flags.length };
+}
+
+/* ----------------------------------------------------------------- boards */
+
+function buildLeft(
+  stats: TeamStatsExport,
+  home: SideSnapshot,
+  away: SideSnapshot,
+): LeftToolsBoard {
+  const coreKeys: { key: string; label: string; raw?: boolean }[] = [
+    { key: 'ppg', label: 'PPG', raw: true },
+    { key: 'sc_avg', label: 'Sc/m', raw: true },
+    { key: 'conc_avg', label: 'Conc/m', raw: true },
+    { key: 'sc_pct', label: 'Sc%' },
+    { key: 'conc_pct', label: 'Conc%' },
+    { key: 'btts_yes', label: 'BTTS%' },
+    { key: 'avg_goals', label: 'AVG', raw: true },
+    { key: 'fts_pct', label: 'FTS' },
+    { key: 'cs_pct', label: 'CS' },
+  ];
+
+  const homeStats = coreKeys.map((k) => {
+    if (k.key === 'ppg') {
+      const row = findRow(stats.tables['ppg_ft_overall'], home.team, home.teamId);
+      return { key: k.key, label: k.label, value: cellNum(row, 'ppg'), leagueAvg: null, side: null, raw: true };
+    }
+    return readStat(stats, 'ordinary_ft_overall', 'league_avg_ft_overall', home.team, home.teamId, k.key, k.label, k.raw);
+  });
+  const awayStats = coreKeys.map((k) => {
+    if (k.key === 'ppg') {
+      const row = findRow(stats.tables['ppg_ft_overall'], away.team, away.teamId);
+      return { key: k.key, label: k.label, value: cellNum(row, 'ppg'), leagueAvg: null, side: null, raw: true };
+    }
+    return readStat(stats, 'ordinary_ft_overall', 'league_avg_ft_overall', away.team, away.teamId, k.key, k.label, k.raw);
+  });
+
+  const scoringKeys: StatRead[] = [
+    { key: 'sc_star_1h', label: 'Sc*', value: home.sc1hShare, leagueAvg: null, side: null },
+    { key: 'sc_pct', label: 'Sc%', value: home.scPct, leagueAvg: null, side: null },
+    { key: 'sc_avg', label: 'Sc/m', value: home.scAvg, leagueAvg: null, side: null, raw: true },
+    { key: 'sc_f', label: 'Sc/F', value: home.scoredFirst, leagueAvg: null, side: null },
+  ];
+  const scoringAway: StatRead[] = [
+    { key: 'sc_star_1h', label: 'Sc*', value: away.sc1hShare, leagueAvg: null, side: null },
+    { key: 'sc_pct', label: 'Sc%', value: away.scPct, leagueAvg: null, side: null },
+    { key: 'sc_avg', label: 'Sc/m', value: away.scAvg, leagueAvg: null, side: null, raw: true },
+    { key: 'sc_f', label: 'Sc/F', value: away.scoredFirst, leagueAvg: null, side: null },
+  ];
+  const concedingHome: StatRead[] = [
+    { key: 'conc_star_1h', label: 'Conc*', value: home.conc1hShare, leagueAvg: null, side: null },
+    { key: 'conc_pct', label: 'Conc%', value: home.concPct, leagueAvg: null, side: null },
+    { key: 'conc_avg', label: 'Conc/m', value: home.concAvg, leagueAvg: null, side: null, raw: true },
+    { key: 'conc_f', label: 'Conc/F', value: home.csPct == null ? null : round1(100 - home.csPct), leagueAvg: null, side: null },
+  ];
+  const concedingAway: StatRead[] = [
+    { key: 'conc_star_1h', label: 'Conc*', value: away.conc1hShare, leagueAvg: null, side: null },
+    { key: 'conc_pct', label: 'Conc%', value: away.concPct, leagueAvg: null, side: null },
+    { key: 'conc_avg', label: 'Conc/m', value: away.concAvg, leagueAvg: null, side: null, raw: true },
+    { key: 'conc_f', label: 'Conc/F', value: away.csPct == null ? null : round1(100 - away.csPct), leagueAvg: null, side: null },
+  ];
+
+  const fillLeague = (list: StatRead[], team: string) => {
+    for (const s of list) {
+      if (s.key === 'sc_pct' || s.key === 'conc_pct' || s.key === 'sc_avg' || s.key === 'conc_avg') {
+        const { avg, side } = leagueSideFor(stats, 'ordinary_ft_overall', 'league_avg_ft_overall', s.key, team);
+        s.leagueAvg = avg;
+        s.side = side;
+      }
+    }
+  };
+  fillLeague(scoringKeys, home.team);
+  fillLeague(scoringAway, away.team);
+  fillLeague(concedingHome, home.team);
+  fillLeague(concedingAway, away.team);
+
+  const daHomeAway = [
+    ...daFlagsFrom(buildHomeAwayDominance(stats, home.team), 'Home', 'Away', 'ha_home'),
+    ...daFlagsFrom(buildHomeAwayDominance(stats, away.team), 'Home', 'Away', 'ha_away'),
+  ];
+  const daHalves = [
+    ...daFlagsFrom(buildHalfDominance(stats, home.team), '1H', '2H', 'hf_home'),
+    ...daFlagsFrom(buildHalfDominance(stats, away.team), '1H', '2H', 'hf_away'),
+  ];
+
+  const oppHome = buildOppositeStats(stats, 'comp', 'home').find((r) => teamKey(r.team) === teamKey(home.team));
+  const oppAway = buildOppositeStats(stats, 'comp', 'away').find((r) => teamKey(r.team) === teamKey(away.team));
+  const opposites = [...oppositeFlags(oppHome, 'Home'), ...oppositeFlags(oppAway, 'Away')];
+
+  return {
+    method: 'method1',
+    homeStats,
+    awayStats,
+    scoringHome: scoringKeys,
+    scoringAway,
+    concedingHome,
+    concedingAway,
+    daHomeAway,
+    daHalves,
+    opposites,
+  };
+}
+
+function buildRight(
+  home: SideSnapshot,
+  away: SideSnapshot,
+  approach: GoalsApproach,
+  letter: StrategyLetter | null,
+): RightStrategyBoard {
+  const goalsUp = approach === 'up';
+
+  const enhanced: ToolFlag[] = [
+    {
+      id: 'enh_home_btts',
+      label: 'Home overall BTTS ≥ 55%',
+      ok: (home.overallBtts ?? 0) >= 55,
+      detail: fmtPct(home.overallBtts),
+    },
+    {
+      id: 'enh_away_btts',
+      label: 'Away overall BTTS ≥ 55%',
+      ok: (away.overallBtts ?? 0) >= 55,
+      detail: fmtPct(away.overallBtts),
+    },
+    {
+      id: 'enh_venue',
+      label: 'Both venue BTTS ≥ 55%',
+      ok: (home.venueBtts ?? 0) >= 55 && (away.venueBtts ?? 0) >= 55,
+      detail: `H ${fmtPct(home.venueBtts)} · A ${fmtPct(away.venueBtts)}`,
+    },
+  ];
+
+  const homeGreen = home.character?.colour === 'green';
+  const awayGreen = away.character?.colour === 'green';
+  const homeRed = home.character?.colour === 'red';
+  const awayRed = away.character?.colour === 'red';
+
+  const concoction: ToolFlag[] = [
+    {
+      id: 'conc_direction',
+      label: goalsUp ? 'Concoction · goals ↑ direction' : 'Concoction · goals ↓ direction',
+      ok: goalsUp ? (homeGreen || awayGreen || letter === 'A' || letter === 'B') : (homeRed || awayRed || letter === 'F' || letter === 'E'),
+      detail: letter ? `strategy letter ${letter}` : 'no letter yet',
+    },
+    {
+      id: 'conc_no_direction',
+      label: 'Concoction · no direction (middle balance)',
+      ok: home.character?.colour === 'middle' || away.character?.colour === 'middle',
+      detail: `${home.character?.colour ?? '—'} × ${away.character?.colour ?? '—'}`,
+    },
+  ];
+
+  const trigger: ToolFlag[] = [
+    {
+      id: 'trig_home',
+      label: 'Home trigger (Sc/m & Conc/m ≥ 1)',
+      ok: (home.scAvg ?? 0) >= 1 && (home.concAvg ?? 0) >= 1,
+      detail: `Sc ${fmtAvg(home.scAvg)} · Conc ${fmtAvg(home.concAvg)}`,
+    },
+    {
+      id: 'trig_away',
+      label: 'Away trigger (Sc/m & Conc/m ≥ 1)',
+      ok: (away.scAvg ?? 0) >= 1 && (away.concAvg ?? 0) >= 1,
+      detail: `Sc ${fmtAvg(away.scAvg)} · Conc ${fmtAvg(away.concAvg)}`,
+    },
+  ];
+
+  const allowing: ToolFlag[] = [
+    {
+      id: 'allow_home',
+      label: 'Home allowing (Conc↑ or Conc% high)',
+      ok: (home.concAvg ?? 0) >= 1.2 || (home.concPct ?? 0) >= 60,
+      detail: `Conc/m ${fmtAvg(home.concAvg)} · Conc% ${fmtPct(home.concPct)}`,
+    },
+    {
+      id: 'allow_away',
+      label: 'Away allowing (Conc↑ or Conc% high)',
+      ok: (away.concAvg ?? 0) >= 1.2 || (away.concPct ?? 0) >= 60,
+      detail: `Conc/m ${fmtAvg(away.concAvg)} · Conc% ${fmtPct(away.concPct)}`,
+    },
+  ];
+
+  // Hunger — "due" to score: strong Sc profile but last game blank / last-5 Sc dip.
+  const hunger: ToolFlag[] = [
+    {
+      id: 'hunger_home',
+      label: 'Home hunger (Sc↑ / Sc% high · last blank or dip)',
+      ok: ((home.scLevel === 'up') || (home.scPct ?? 0) >= 70) && (home.lastGameScored === false || ((home.last5ScPct ?? 100) < (home.scPct ?? 0) - 10)),
+      detail: `Sc ${home.scLevel ?? '—'} · last scored ${home.lastGameScored == null ? '—' : home.lastGameScored ? 'yes' : 'no'} · L5 Sc% ${fmtPct(home.last5ScPct)}`,
+    },
+    {
+      id: 'hunger_away',
+      label: 'Away hunger (Sc↑ / Sc% high · last blank or dip)',
+      ok: ((away.scLevel === 'up') || (away.scPct ?? 0) >= 70) && (away.lastGameScored === false || ((away.last5ScPct ?? 100) < (away.scPct ?? 0) - 10)),
+      detail: `Sc ${away.scLevel ?? '—'} · last scored ${away.lastGameScored == null ? '—' : away.lastGameScored ? 'yes' : 'no'} · L5 Sc% ${fmtPct(away.last5ScPct)}`,
+    },
+  ];
+
+  const scarcity: ToolFlag[] = [
+    {
+      id: 'scarce_home',
+      label: 'Home scarcity (Sc↓ / low AVG)',
+      ok: home.scLevel === 'down' || (home.avgGoals != null && home.avgGoals < 2.0),
+      detail: `Sc ${home.scLevel ?? '—'} · AVG ${fmtAvg(home.avgGoals)}`,
+    },
+    {
+      id: 'scarce_away',
+      label: 'Away scarcity (Sc↓ / low AVG)',
+      ok: away.scLevel === 'down' || (away.avgGoals != null && away.avgGoals < 2.0),
+      detail: `Sc ${away.scLevel ?? '—'} · AVG ${fmtAvg(away.avgGoals)}`,
+    },
+  ];
+
+  const limUp = (s: SideSnapshot) => (s.scAvg ?? 0) >= 1.5 || (s.concAvg ?? 0) >= 1.5;
+  const limDown = (s: SideSnapshot) =>
+    (s.scAvg != null && s.scAvg < 1.0 && (s.ftsPct ?? 0) >= BTTS_PROB_FLOOR) || (s.csPct ?? 0) >= BTTS_PROB_FLOOR;
+
+  const limiting: ToolFlag[] = [
+    {
+      id: 'lim_up',
+      label: 'Limiting stats ↑ (Sc↑ / Conc↑ support)',
+      ok: limUp(home) || limUp(away),
+      detail: `H Sc ${fmtAvg(home.scAvg)} Conc ${fmtAvg(home.concAvg)} · A Sc ${fmtAvg(away.scAvg)} Conc ${fmtAvg(away.concAvg)}`,
+    },
+    {
+      id: 'lim_down',
+      label: 'Limiting stats ↓ present (suppressor)',
+      ok: limDown(home) || limDown(away),
+      detail: goalsUp
+        ? (limDown(home) || limDown(away) ? 'suppressor — hurts goals ↑' : 'clear of suppressor')
+        : (limDown(home) || limDown(away) ? 'supports goals ↓' : 'no suppressor'),
+    },
+  ];
+
+  // Colour verification — character colours as the verification signal when standings absent.
+  const colourVerification: ToolFlag[] = [
+    {
+      id: 'col_home',
+      label: `Home character colour · ${home.character?.colour ?? 'n/a'}`,
+      ok: home.character != null,
+      detail: home.character ? `#${home.character.n} ${home.character.name}` : 'no character',
+    },
+    {
+      id: 'col_away',
+      label: `Away character colour · ${away.character?.colour ?? 'n/a'}`,
+      ok: away.character != null,
+      detail: away.character ? `#${away.character.n} ${away.character.name}` : 'no character',
+    },
+    {
+      id: 'col_pair',
+      label: goalsUp ? 'Colour pair favours abundance' : 'Colour pair favours scarcity',
+      ok: goalsUp
+        ? letter === 'A' || letter === 'B' || letter === 'C'
+        : letter === 'E' || letter === 'F',
+      detail: letter ? `letter ${letter}` : 'no letter',
+    },
+  ];
+
+  return { enhanced, concoction, trigger, allowing, hunger, scarcity, limiting, colourVerification };
+}
+
+function buildRegister(right: RightStrategyBoard, approach: GoalsApproach): RegisterScore {
+  const bags = [
+    right.enhanced, right.concoction, right.trigger, right.allowing,
+    right.hunger, right.colourVerification,
+  ];
+  // For goals ↑, scarcity/limiting-down count against; for ↓ they count for.
+  let hits = 0;
+  let possible = 0;
+  for (const bag of bags) {
+    const c = countOk(bag);
+    hits += c.hits;
+    possible += c.possible;
+  }
+  const lim = right.limiting;
+  const limUp = lim.find((f) => f.id === 'lim_up');
+  const limDown = lim.find((f) => f.id === 'lim_down');
+  possible += 2;
+  if (limUp?.ok) hits += 1;
+  if (approach === 'up') {
+    if (limDown && !limDown.ok) hits += 1; // absence of suppressor is good for ↑
+  } else if (limDown?.ok) hits += 1;
+
+  const scarce = countOk(right.scarcity);
+  possible += scarce.possible;
+  if (approach === 'down') hits += scarce.hits;
+  else hits += scarce.possible - scarce.hits; // scarcity absence helps ↑
+
+  return {
+    approach,
+    label: approach === 'up' ? 'Register · goals ↑' : 'Register · goals ↓',
+    note: approach === 'up'
+      ? 'BTTS / goals abundance path — score when left tools + right hits align.'
+      : 'Unders / suppression path — score when scarcity and limiting ↓ align.',
+    hits,
+    possible,
+  };
+}
+
+function buildRule1(home: SideSnapshot, away: SideSnapshot, letter: StrategyLetter | null): Rule1Slot[] {
+  const venueOk = (s: SideSnapshot, v: number | null) => (v ?? 0) >= BTTS_PROB_FLOOR;
+  const slots: Rule1Slot[] = [
+    { id: 'ft_home', n: 1, label: 'Home · FT league/team', side: 'home', ok: venueOk(home, home.venueBtts), valueText: fmtPct(home.venueBtts), detail: `home BTTS ${fmtPct(home.venueBtts)} · overall ${fmtPct(home.overallBtts)}` },
+    { id: 'ft_away', n: 2, label: 'Away · FT league/team', side: 'away', ok: venueOk(away, away.venueBtts), valueText: fmtPct(away.venueBtts), detail: `away BTTS ${fmtPct(away.venueBtts)} · overall ${fmtPct(away.overallBtts)}` },
+    { id: 'h1_home', n: 3, label: 'Home · 1st half', side: 'home', ok: (home.htBtts ?? 0) >= 40, valueText: fmtPct(home.htBtts), detail: `1H BTTS ${fmtPct(home.htBtts)} · Sc* ${fmtPct(home.sc1hShare)}` },
+    { id: 'h1_away', n: 4, label: 'Away · 1st half', side: 'away', ok: (away.htBtts ?? 0) >= 40, valueText: fmtPct(away.htBtts), detail: `1H BTTS ${fmtPct(away.htBtts)} · Sc* ${fmtPct(away.sc1hShare)}` },
+    { id: 'h2_home', n: 5, label: 'Home · 2nd half', side: 'home', ok: (home.h2Btts ?? 0) >= 40, valueText: fmtPct(home.h2Btts), detail: `2H BTTS ${fmtPct(home.h2Btts)} · Sc* ${fmtPct(home.sc2hShare)}` },
+    { id: 'h2_away', n: 6, label: 'Away · 2nd half', side: 'away', ok: (away.h2Btts ?? 0) >= 40, valueText: fmtPct(away.h2Btts), detail: `2H BTTS ${fmtPct(away.h2Btts)} · Sc* ${fmtPct(away.sc2hShare)}` },
+    { id: 'last5_home', n: 7, label: 'Home · last 5 / recent', side: 'home', ok: (home.last5Btts ?? 0) >= 60, valueText: fmtPct(home.last5Btts), detail: `L5 BTTS ${fmtPct(home.last5Btts)} · L5 Sc% ${fmtPct(home.last5ScPct)}` },
+    { id: 'last5_away', n: 8, label: 'Away · last 5 / recent', side: 'away', ok: (away.last5Btts ?? 0) >= 60, valueText: fmtPct(away.last5Btts), detail: `L5 BTTS ${fmtPct(away.last5Btts)} · L5 Sc% ${fmtPct(away.last5ScPct)}` },
+    { id: 'last_game_home', n: 9, label: 'Home · last game', side: 'home', ok: home.lastGameBtts === true || home.lastGameScored === true, valueText: home.lastGameBtts == null ? '—' : home.lastGameBtts ? 'BTTS' : home.lastGameScored ? 'Scored' : 'Blank', detail: `BTTS ${home.lastGameBtts == null ? '—' : home.lastGameBtts ? 'yes' : 'no'} · scored ${home.lastGameScored == null ? '—' : home.lastGameScored ? 'yes' : 'no'}` },
+    { id: 'last_game_away', n: 10, label: 'Away · last game', side: 'away', ok: away.lastGameBtts === true || away.lastGameScored === true, valueText: away.lastGameBtts == null ? '—' : away.lastGameBtts ? 'BTTS' : away.lastGameScored ? 'Scored' : 'Blank', detail: `BTTS ${away.lastGameBtts == null ? '—' : away.lastGameBtts ? 'yes' : 'no'} · scored ${away.lastGameScored == null ? '—' : away.lastGameScored ? 'yes' : 'no'}` },
+    { id: 'half_rel_home', n: 11, label: 'Home · 1H/2H relation', side: 'home', ok: (home.htBtts != null && home.h2Btts != null && Math.max(home.htBtts, home.h2Btts) >= 40), valueText: `1H ${fmtPct(home.htBtts)} / 2H ${fmtPct(home.h2Btts)}`, detail: 'half relation vs BTTS objective' },
+    { id: 'half_rel_away', n: 12, label: 'Away · 1H/2H relation', side: 'away', ok: (away.htBtts != null && away.h2Btts != null && Math.max(away.htBtts, away.h2Btts) >= 40), valueText: `1H ${fmtPct(away.htBtts)} / 2H ${fmtPct(away.h2Btts)}`, detail: 'half relation vs BTTS objective' },
+    { id: 'char_mix_home', n: 13, label: 'Home · character', side: 'home', ok: home.character != null && (home.character.colour === 'green' || home.character.colour === 'middle'), valueText: home.character ? `#${home.character.n}` : '—', detail: home.character ? `${home.character.name} · ${home.character.colour}` : 'no character' },
+    { id: 'char_mix_away', n: 14, label: 'Away · character mixing', side: 'away', ok: away.character != null && (letter === 'A' || letter === 'B' || letter === 'C' || (away.character.colour === 'green' || away.character.colour === 'middle')), valueText: letter ? `Letter ${letter}` : (away.character ? `#${away.character.n}` : '—'), detail: home.character && away.character ? `${home.character.name} × ${away.character.name}` : 'mix pending' },
+  ];
+  return slots;
+}
+
+/* ----------------------------------------------------------------- peg scorers */
 
 function scoreLeagueProb(home: SideSnapshot, away: SideSnapshot, weight: number): GroupScore {
   const hits: ComponentHit[] = [
-    {
-      id: 'home_venue_btts',
-      label: 'Home · home BTTS ≥ 65%',
-      share: 0.5,
-      ok: (home.venueBtts ?? 0) >= BTTS_PROB_FLOOR,
-      detail: home.venueBtts == null ? 'no home BTTS%' : `home BTTS ${Math.round(home.venueBtts)}%`,
-    },
-    {
-      id: 'away_venue_btts',
-      label: 'Away · away BTTS ≥ 65%',
-      share: 0.5,
-      ok: (away.venueBtts ?? 0) >= BTTS_PROB_FLOOR,
-      detail: away.venueBtts == null ? 'no away BTTS%' : `away BTTS ${Math.round(away.venueBtts)}%`,
-    },
+    { id: 'home_venue_btts', label: 'Home · home BTTS ≥ 65%', share: 0.5, ok: (home.venueBtts ?? 0) >= BTTS_PROB_FLOOR, detail: `home BTTS ${fmtPct(home.venueBtts)}` },
+    { id: 'away_venue_btts', label: 'Away · away BTTS ≥ 65%', share: 0.5, ok: (away.venueBtts ?? 0) >= BTTS_PROB_FLOOR, detail: `away BTTS ${fmtPct(away.venueBtts)}` },
   ];
   return { groupId: 'league_prob', weight, earned: earnFromHits(weight, hits), hits };
 }
@@ -332,225 +842,131 @@ function scoreLeagueProb(home: SideSnapshot, away: SideSnapshot, weight: number)
 function scoreCharacters(home: SideSnapshot, away: SideSnapshot, weight: number): GroupScore {
   const hc = home.character;
   const ac = away.character;
-  const hits: ComponentHit[] = [];
-
   if (!hc || !ac) {
-    hits.push({
-      id: 'chars_missing',
-      label: 'Both characters readable',
-      share: 1,
-      ok: false,
-      detail: !hc && !ac ? 'both sides thin / no character' : !hc ? 'home character missing' : 'away character missing',
-    });
-    return { groupId: 'characters', weight, earned: 0, hits };
+    return {
+      groupId: 'characters', weight, earned: 0,
+      hits: [{ id: 'chars_missing', label: 'Both characters readable', share: 1, ok: false, detail: !hc && !ac ? 'both missing' : !hc ? 'home missing' : 'away missing' }],
+    };
   }
-
   const mix = bttsMix(hc.n, ac.n);
   const letter = strategyFor(hc.colour, ac.colour);
-  const greenish = (c: CharColour) => c === 'green' || c === 'middle';
-
-  // Mix band: safe full, mid half, risky quarter — of half the weight.
   const mixShare = mix == null ? 0 : mix.band === 'safe' ? 0.5 : mix.band === 'mid' ? 0.25 : 0.1;
-  hits.push({
-    id: 'btts_mix',
-    label: mix ? `BTTS mix grade ${mix.grade}/${mix.total} · ${mix.band}` : 'BTTS mix',
-    share: 0.5,
-    ok: mixShare > 0,
-    detail: mix
-      ? `${hc.name} (#${hc.n}) × ${ac.name} (#${ac.n})${mix.note ? ` — ${mix.note}` : ''}`
-      : `${hc.name} × ${ac.name} — not on BTTS mix list`,
-  });
-  // Override share for partial mix credit.
-  if (mix) hits[hits.length - 1] = { ...hits[hits.length - 1], share: mixShare, ok: true };
-
-  // Strategy letter / colour abundance — other half.
-  const letterShare =
-    letter === 'A' ? 0.5 :
-    letter === 'B' ? 0.35 :
-    letter === 'C' || letter === 'D' ? 0.2 :
-    0.05;
-  hits.push({
-    id: 'strategy_letter',
-    label: `Strategy letter ${letter}`,
-    share: letterShare,
-    ok: letterShare > 0,
-    detail: `${hc.colour} + ${ac.colour}${greenish(hc.colour) && greenish(ac.colour) ? ' · abundance lean' : ''}`,
-  });
-
+  const letterShare = letter === 'A' ? 0.5 : letter === 'B' ? 0.35 : letter === 'C' || letter === 'D' ? 0.2 : 0.05;
+  const hits: ComponentHit[] = [
+    {
+      id: 'btts_mix',
+      label: mix ? `BTTS mix ${mix.grade}/${mix.total} · ${mix.band}` : 'BTTS mix',
+      share: mixShare || 0.5,
+      ok: mixShare > 0,
+      detail: mix ? `${hc.name} × ${ac.name}${mix.note ? ` — ${mix.note}` : ''}` : `${hc.name} × ${ac.name}`,
+    },
+    {
+      id: 'strategy_letter',
+      label: `Strategy letter ${letter}`,
+      share: letterShare,
+      ok: letterShare > 0,
+      detail: `${hc.colour} + ${ac.colour}`,
+    },
+  ];
   return { groupId: 'characters', weight, earned: earnFromHits(weight, hits), hits };
 }
 
 function scoreLimiting(home: SideSnapshot, away: SideSnapshot, weight: number): GroupScore {
-  const hits: ComponentHit[] = [];
-
   const scUp = (s: SideSnapshot) => (s.scAvg ?? 0) >= 1.5;
   const concUp = (s: SideSnapshot) => (s.concAvg ?? 0) >= 1.5;
-  const scDown = (s: SideSnapshot) => s.scAvg != null && s.scAvg < 1.0;
-  const ftsHigh = (s: SideSnapshot) => (s.ftsPct ?? 0) >= BTTS_PROB_FLOOR;
-  const csHigh = (s: SideSnapshot) => (s.csPct ?? 0) >= BTTS_PROB_FLOOR;
-
-  hits.push({
-    id: 'sc_up_support',
-    label: 'Sc↑ support (both / either)',
-    share: 0.35,
-    ok: scUp(home) || scUp(away),
-    detail: `home Sc ${home.scAvg?.toFixed(2) ?? '—'} · away Sc ${away.scAvg?.toFixed(2) ?? '—'}`,
-  });
-  hits.push({
-    id: 'conc_up_support',
-    label: 'Conc↑ support (both / either)',
-    share: 0.35,
-    ok: concUp(home) || concUp(away),
-    detail: `home Conc ${home.concAvg?.toFixed(2) ?? '—'} · away Conc ${away.concAvg?.toFixed(2) ?? '—'}`,
-  });
-
-  // Limiting down: withhold the remaining share when a side is suppressed.
-  const limited =
-    (scDown(home) && ftsHigh(home)) ||
-    (scDown(away) && ftsHigh(away)) ||
-    csHigh(home) ||
-    csHigh(away);
-  hits.push({
-    id: 'not_limited_down',
-    label: 'Not limited down (FTS↑ / CS↑ / Sc↓)',
-    share: 0.3,
-    ok: !limited,
-    detail: limited
-      ? 'suppressor signal present — limiting stats down'
-      : 'no strong FTS / CS / Sc↓ suppressor',
-  });
-
+  const limited = (s: SideSnapshot) =>
+    (s.scAvg != null && s.scAvg < 1.0 && (s.ftsPct ?? 0) >= BTTS_PROB_FLOOR) || (s.csPct ?? 0) >= BTTS_PROB_FLOOR;
+  const hits: ComponentHit[] = [
+    { id: 'sc_up', label: 'Sc↑ support', share: 0.35, ok: scUp(home) || scUp(away), detail: `H ${fmtAvg(home.scAvg)} · A ${fmtAvg(away.scAvg)}` },
+    { id: 'conc_up', label: 'Conc↑ support', share: 0.35, ok: concUp(home) || concUp(away), detail: `H ${fmtAvg(home.concAvg)} · A ${fmtAvg(away.concAvg)}` },
+    { id: 'not_lim_down', label: 'Not limited down', share: 0.3, ok: !(limited(home) || limited(away)), detail: limited(home) || limited(away) ? 'suppressor present' : 'clear' },
+  ];
   return { groupId: 'limiting', weight, earned: earnFromHits(weight, hits), hits };
 }
 
-function scoreDaPower(_home: SideSnapshot, _away: SideSnapshot, weight: number): GroupScore {
-  // Round 1 placeholder — keeps the peg slot visible with zero earned until PD wiring.
-  return {
-    groupId: 'da_power',
-    weight,
-    earned: 0,
-    hits: [{
-      id: 'da_power_pending',
-      label: 'DA / power (pending)',
-      share: 1,
-      ok: false,
-      detail: 'Round 1 placeholder — stronger / CS opponent reads land here next.',
-    }],
-  };
+function scoreDaPower(left: LeftToolsBoard, weight: number): GroupScore {
+  const ha = left.daHomeAway.filter((f) => f.ok).length;
+  const hf = left.daHalves.filter((f) => f.ok).length;
+  const op = left.opposites.filter((f) => f.ok).length;
+  const hits: ComponentHit[] = [
+    { id: 'da_ha', label: 'Home/Away DA lean', share: 0.4, ok: ha > 0, detail: `${ha} flag(s)` },
+    { id: 'da_hf', label: '1H/2H DA lean', share: 0.3, ok: hf > 0, detail: `${hf} flag(s)` },
+    { id: 'da_opp', label: 'Opposite DA / trigger', share: 0.3, ok: op > 0, detail: `${op} flag(s)` },
+  ];
+  return { groupId: 'da_power', weight, earned: earnFromHits(weight, hits), hits };
 }
 
-function scoreEnhancer(home: SideSnapshot, away: SideSnapshot, weight: number): GroupScore {
+function scoreEnhancer(right: RightStrategyBoard, weight: number): GroupScore {
+  const e = countOk(right.enhanced);
+  const t = countOk(right.trigger);
+  const a = countOk(right.allowing);
+  const c = countOk(right.concoction);
   const hits: ComponentHit[] = [
-    {
-      id: 'home_overall_btts',
-      label: 'Home overall BTTS ≥ 55%',
-      share: 0.5,
-      ok: (home.overallBtts ?? 0) >= 55,
-      detail: home.overallBtts == null ? 'no overall BTTS%' : `overall BTTS ${Math.round(home.overallBtts)}%`,
-    },
-    {
-      id: 'away_overall_btts',
-      label: 'Away overall BTTS ≥ 55%',
-      share: 0.5,
-      ok: (away.overallBtts ?? 0) >= 55,
-      detail: away.overallBtts == null ? 'no overall BTTS%' : `overall BTTS ${Math.round(away.overallBtts)}%`,
-    },
+    { id: 'enh', label: 'Strategy enhanced', share: 0.35, ok: e.hits > 0, detail: `${e.hits}/${e.possible}` },
+    { id: 'trig', label: 'Trigger', share: 0.25, ok: t.hits > 0, detail: `${t.hits}/${t.possible}` },
+    { id: 'allow', label: 'Allowing', share: 0.2, ok: a.hits > 0, detail: `${a.hits}/${a.possible}` },
+    { id: 'concoc', label: 'Concoction', share: 0.2, ok: c.hits > 0, detail: `${c.hits}/${c.possible}` },
   ];
   return { groupId: 'enhancer', weight, earned: earnFromHits(weight, hits), hits };
 }
 
-function scoreLast5(home: SideSnapshot, away: SideSnapshot, weight: number): GroupScore {
+function scoreLast5(home: SideSnapshot, away: SideSnapshot, right: RightStrategyBoard, weight: number): GroupScore {
+  const hunger = countOk(right.hunger);
   const hits: ComponentHit[] = [
-    {
-      id: 'home_last5_btts',
-      label: 'Home last-5 BTTS ≥ 60%',
-      share: 0.5,
-      ok: (home.last5Btts ?? 0) >= 60,
-      detail: home.last5Btts == null ? 'no last-5 BTTS%' : `last-5 BTTS ${Math.round(home.last5Btts)}%`,
-    },
-    {
-      id: 'away_last5_btts',
-      label: 'Away last-5 BTTS ≥ 60%',
-      share: 0.5,
-      ok: (away.last5Btts ?? 0) >= 60,
-      detail: away.last5Btts == null ? 'no last-5 BTTS%' : `last-5 BTTS ${Math.round(away.last5Btts)}%`,
-    },
+    { id: 'l5_h', label: 'Home last-5 BTTS ≥ 60%', share: 0.3, ok: (home.last5Btts ?? 0) >= 60, detail: fmtPct(home.last5Btts) },
+    { id: 'l5_a', label: 'Away last-5 BTTS ≥ 60%', share: 0.3, ok: (away.last5Btts ?? 0) >= 60, detail: fmtPct(away.last5Btts) },
+    { id: 'lg', label: 'Last game support', share: 0.2, ok: home.lastGameBtts === true || away.lastGameBtts === true, detail: `H ${home.lastGameBtts == null ? '—' : home.lastGameBtts ? 'BTTS' : 'no'} · A ${away.lastGameBtts == null ? '—' : away.lastGameBtts ? 'BTTS' : 'no'}` },
+    { id: 'hunger', label: 'Hunger', share: 0.2, ok: hunger.hits > 0, detail: `${hunger.hits}/${hunger.possible}` },
   ];
   return { groupId: 'last5', weight, earned: earnFromHits(weight, hits), hits };
 }
 
-function scoreHalfRelation(home: SideSnapshot, away: SideSnapshot, weight: number): GroupScore {
+function scoreHalfRelation(home: SideSnapshot, away: SideSnapshot, left: LeftToolsBoard, weight: number): GroupScore {
+  const halfDa = left.daHalves.filter((f) => f.ok).length;
   const hits: ComponentHit[] = [
-    {
-      id: 'home_ht_btts',
-      label: 'Home 1H BTTS ≥ 40%',
-      share: 0.5,
-      ok: (home.htBtts ?? 0) >= 40,
-      detail: home.htBtts == null ? 'no 1H BTTS%' : `1H BTTS ${Math.round(home.htBtts)}%`,
-    },
-    {
-      id: 'away_ht_btts',
-      label: 'Away 1H BTTS ≥ 40%',
-      share: 0.5,
-      ok: (away.htBtts ?? 0) >= 40,
-      detail: away.htBtts == null ? 'no 1H BTTS%' : `1H BTTS ${Math.round(away.htBtts)}%`,
-    },
+    { id: 'ht_h', label: 'Home 1H BTTS ≥ 40%', share: 0.3, ok: (home.htBtts ?? 0) >= 40, detail: fmtPct(home.htBtts) },
+    { id: 'ht_a', label: 'Away 1H BTTS ≥ 40%', share: 0.3, ok: (away.htBtts ?? 0) >= 40, detail: fmtPct(away.htBtts) },
+    { id: 'h2', label: 'Either 2H BTTS ≥ 40%', share: 0.2, ok: (home.h2Btts ?? 0) >= 40 || (away.h2Btts ?? 0) >= 40, detail: `H ${fmtPct(home.h2Btts)} · A ${fmtPct(away.h2Btts)}` },
+    { id: 'sep', label: 'Half DA relation', share: 0.2, ok: halfDa > 0, detail: `${halfDa} half DA flag(s)` },
   ];
   return { groupId: 'half_relation', weight, earned: earnFromHits(weight, hits), hits };
 }
 
-const GROUP_SCORERS: Record<PegGroupId, (h: SideSnapshot, a: SideSnapshot, w: number) => GroupScore> = {
-  league_prob: scoreLeagueProb,
-  characters: scoreCharacters,
-  limiting: scoreLimiting,
-  da_power: scoreDaPower,
-  enhancer: scoreEnhancer,
-  last5: scoreLast5,
-  half_relation: scoreHalfRelation,
-};
-
 /* ----------------------------------------------------------------- public API */
+
+function emptyLeft(): LeftToolsBoard {
+  return {
+    method: 'method1',
+    homeStats: [], awayStats: [],
+    scoringHome: [], scoringAway: [],
+    concedingHome: [], concedingAway: [],
+    daHomeAway: [], daHalves: [], opposites: [],
+  };
+}
+
+function emptyRight(): RightStrategyBoard {
+  return {
+    enhanced: [], concoction: [], trigger: [], allowing: [],
+    hunger: [], scarcity: [], limiting: [], colourVerification: [],
+  };
+}
 
 export function measureFixture(input: MeasureFixtureInput): FixtureMeasurement {
   const market: MeasurementMarket = input.market ?? 'ft_btts';
   const preferred = MEASUREMENT_MARKETS.find((m) => m.value === market)?.preferred ?? 'BTTS Yes';
   const weights = input.weights ?? systemWeights();
+  const approach: GoalsApproach = input.approach ?? 'up';
 
   const home = input.stats
-    ? snapshotFromStats(input.stats, input.homeName, input.homeId, 'home')
+    ? snapshotFromStats(input.stats, input.homeName, input.homeId, 'home', input.fixtures)
     : emptySide(input.homeName, input.homeId);
   const away = input.stats
-    ? snapshotFromStats(input.stats, input.awayName, input.awayId, 'away')
+    ? snapshotFromStats(input.stats, input.awayName, input.awayId, 'away', input.fixtures)
     : emptySide(input.awayName, input.awayId);
 
   const homeGate = eligibilityOf(home);
   const awayGate = eligibilityOf(away);
   const eligible = homeGate.ok && awayGate.ok && !!input.stats;
-
-  const groups = PEG_GROUPS.map((g) => {
-    const w = weights[g.id] ?? 0;
-    if (!eligible) {
-      return {
-        groupId: g.id,
-        weight: w,
-        earned: 0,
-        hits: [{
-          id: 'gate_block',
-          label: 'Eligibility gate',
-          share: 1,
-          ok: false,
-          detail: !input.stats
-            ? 'no league export'
-            : [...homeGate.reasons.map((r) => `home ${r}`), ...awayGate.reasons.map((r) => `away ${r}`)].join('; ') || 'ineligible',
-        }],
-      } satisfies GroupScore;
-    }
-    return GROUP_SCORERS[g.id](home, away, w);
-  });
-
-  const total = round1(groups.reduce((s, g) => s + g.earned, 0));
-  const max = maxPoints(weights);
-  const strengthPct = max > 0 ? Math.round((total / max) * 100) : 0;
 
   const letter = home.character && away.character
     ? strategyFor(home.character.colour, away.character.colour)
@@ -559,6 +975,39 @@ export function measureFixture(input: MeasureFixtureInput): FixtureMeasurement {
     ? bttsMix(home.character.n, away.character.n)
     : null;
 
+  const left = input.stats && eligible ? buildLeft(input.stats, home, away) : emptyLeft();
+  const right = eligible ? buildRight(home, away, approach, letter) : emptyRight();
+  const register = eligible
+    ? buildRegister(right, approach)
+    : { approach, label: approach === 'up' ? 'Register · goals ↑' : 'Register · goals ↓', note: 'gated out', hits: 0, possible: 0 };
+  const rule1 = buildRule1(home, away, letter);
+
+  const gateHit = (g: PegGroupId, w: number): GroupScore => ({
+    groupId: g, weight: w, earned: 0,
+    hits: [{
+      id: 'gate_block', label: 'Eligibility gate', share: 1, ok: false,
+      detail: !input.stats
+        ? 'no league export'
+        : [...homeGate.reasons.map((r) => `home ${r}`), ...awayGate.reasons.map((r) => `away ${r}`)].join('; ') || 'ineligible',
+    }],
+  });
+
+  const groups: GroupScore[] = eligible
+    ? [
+        scoreLeagueProb(home, away, weights.league_prob),
+        scoreCharacters(home, away, weights.characters),
+        scoreLimiting(home, away, weights.limiting),
+        scoreDaPower(left, weights.da_power),
+        scoreEnhancer(right, weights.enhancer),
+        scoreLast5(home, away, right, weights.last5),
+        scoreHalfRelation(home, away, left, weights.half_relation),
+      ]
+    : PEG_GROUPS.map((g) => gateHit(g.id, weights[g.id] ?? 0));
+
+  const total = round1(groups.reduce((s, g) => s + g.earned, 0));
+  const max = maxPoints(weights);
+  const strengthPct = max > 0 ? Math.round((total / max) * 100) : 0;
+
   const topMarkets = [preferred];
   if ((home.overallBtts ?? 0) >= 55 && (away.overallBtts ?? 0) >= 55) topMarkets.push('Over 2.5');
   if (mix?.band === 'safe') topMarkets.push('BTTS & Over 2.5');
@@ -566,11 +1015,16 @@ export function measureFixture(input: MeasureFixtureInput): FixtureMeasurement {
   return {
     market,
     preferredMarket: preferred,
+    approach,
     home,
     away,
     homeGate,
     awayGate,
     eligible,
+    left,
+    right,
+    register,
+    rule1,
     groups,
     total,
     max,

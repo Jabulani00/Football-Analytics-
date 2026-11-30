@@ -306,8 +306,10 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
   // reads the league exports, the last-results explorer reads season fixtures.
   const singleNeedsExport = callMode === 'single' && singleMode === 'stat';
   const singleNeedsFixtures = callMode === 'single' && singleMode === 'results';
-  // Measure mode scores upcoming fixtures from league exports (capped leagues).
+  // Measure mode scores upcoming fixtures from league exports + season fixtures
+  // (last-game / hunger reads) for the capped leagues only.
   const measureNeedsExport = callMode === 'measure';
+  const measureNeedsFixtures = callMode === 'measure';
   // A child strategy also needs the PARENT's data, to compute the parent's teams.
   const parentConfig = childOfId ? saved.find((s) => s.id === childOfId)?.config : undefined;
   const parentNeedsExport = parentConfig ? needsExport(parentConfig.conditions) : false;
@@ -346,9 +348,12 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
   // In Fixtures mode only the capped leagues are ever shown, so both exports and
   // season fixtures are fetched only for them — even for export/fixtures-based
   // conditions. Teams mode still spans every league.
-  const needFixturesFor = (compId: number) => (resultMode === 'teams'
-    ? (teamsNeedFixtures || ((wantBacktest || rfsNeedsFixtures || singleNeedsFixtures || parentNeedsFixtures) && fixtureCompIds.has(compId)))
-    : ((teamsNeedFixtures || rfsNeedsFixtures) && fixtureCompIds.has(compId)));
+  const needFixturesFor = (compId: number) => {
+    if (measureNeedsFixtures) return fixtureCompIds.has(compId);
+    return resultMode === 'teams'
+      ? (teamsNeedFixtures || ((wantBacktest || rfsNeedsFixtures || singleNeedsFixtures || parentNeedsFixtures) && fixtureCompIds.has(compId)))
+      : ((teamsNeedFixtures || rfsNeedsFixtures) && fixtureCompIds.has(compId));
+  };
   // Measure mode always pulls exports for the capped fixture leagues only.
   const needExportFor = (compId: number) => {
     if (measureNeedsExport) return fixtureCompIds.has(compId);
@@ -797,7 +802,7 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
         <FixtureMeasurementPanel
           fixtures={up.fixtures.filter((fx) => fixtureCompIds.has(fx.competition.id))}
           bundles={bundles}
-          loading={up.loading || exportResults.some((r) => r.isLoading || r.isFetching)}
+          loading={up.loading || exportResults.some((r) => r.isLoading || r.isFetching) || fixtureResults.some((r) => r.isLoading || r.isFetching)}
           narrow={narrow}
         />
       ) : callMode === 'peg' ? (
