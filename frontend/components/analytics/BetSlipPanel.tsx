@@ -269,7 +269,7 @@ function TicketSummary({ ticket, assumeIndependence }: { ticket: TicketReview; a
     {ticket.issue ? <Text accessibilityRole="alert" style={styles.splitNotice}>{ticket.issue}</Text> : null}
     {references.map(({ source, result }) => <Text key={source} style={styles.exportHint}>
       {source === 'pinnacle' ? 'Pinnacle' : 'MM'}: {result.status === 'available'
-        ? `value ${result.metrics.valuePp >= 0 ? '+' : ''}${result.metrics.valuePp.toFixed(4)} pp · shortfall ${result.metrics.shortfallPp.toFixed(4)} pp · benchmark EV ${result.metrics.benchmarkEvPct >= 0 ? '+' : ''}${result.metrics.benchmarkEvPct.toFixed(2)}% · ${result.metrics.shortfallUnitsPerUnit.toFixed(4)} units per unit staked`
+        ? `value relative to bookmaker ${result.metrics.valueRelativePct >= 0 ? '+' : ''}${result.metrics.valueRelativePct.toFixed(4)}% · shortfall ${result.metrics.shortfallRelativePct.toFixed(4)}% · benchmark EV ${result.metrics.benchmarkEvPct >= 0 ? '+' : ''}${result.metrics.benchmarkEvPct.toFixed(2)}% · ${result.metrics.shortfallUnitsPerUnit.toFixed(4)} units per unit staked`
         : result.reason}
     </Text>)}
   </View>;

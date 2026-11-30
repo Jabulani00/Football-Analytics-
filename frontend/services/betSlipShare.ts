@@ -21,7 +21,7 @@ export function buildBetSlipSummary(
       const references = (['pinnacle', 'machine'] as const).flatMap((source) => {
         const result = ticketReference(ticket, source, options.assumeIndependence === true);
         return result.status === 'available' ? [
-          `${source === 'pinnacle' ? 'Pinnacle' : 'MM'} benchmark: ${result.metrics.valuePp.toFixed(4)} pp value, ${result.metrics.shortfallPp.toFixed(4)} pp shortfall, ${result.metrics.benchmarkEvPct.toFixed(2)}% EV, ${result.metrics.shortfallUnitsPerUnit.toFixed(4)} units shortfall per unit staked`,
+          `${source === 'pinnacle' ? 'Pinnacle' : 'MM'} benchmark: ${result.metrics.valueRelativePct.toFixed(4)}% value relative to bookmaker, ${result.metrics.shortfallRelativePct.toFixed(4)}% shortfall, ${result.metrics.benchmarkEvPct.toFixed(2)}% EV, ${result.metrics.shortfallUnitsPerUnit.toFixed(4)} units shortfall per unit staked`,
         ] : [];
       });
       return [

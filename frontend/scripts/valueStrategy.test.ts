@@ -371,12 +371,12 @@ check('table shows each 1X2 input and the actual no-vig denominator',
 check('table distinguishes signed value, shortfall, EV, odds and units for both references',
   row('reference1-fair-odds')?.result === '1.9955'
     && row('reference1-fair-odds')?.calculation === `1 / ${expectedFair}`
-    && row('reference1-value')?.result === '-2.5177 pp'
-    && row('reference1-shortfall')?.result === '-2.5177 pp'
+    && row('reference1-value')?.result === '-4.7836%'
+    && row('reference1-shortfall')?.result === '-4.7836%'
     && row('reference1-ev')?.result === '-4.7836%'
     && row('reference1-units')?.result === '0.0478 units per unit staked'
-    && row('reference2-value')?.result === '+2.3684 pp'
-    && row('reference2-shortfall')?.result === '0.0000 pp'
+    && row('reference2-value')?.result === '+4.5000%'
+    && row('reference2-shortfall')?.result === '0.0000%'
     && row('reference2-ev')?.result === '+4.5000%'
     && row('other-gap')?.result === '0.50 (small)');
 const incompleteTable = buildBookmakerValueTable({
@@ -388,7 +388,7 @@ check('incomplete no-vig keeps the matched quote and independent MM, with a reas
     && incompleteTable.steps.find((step) => step.id === 'reference1-unavailable')?.result === 'Unavailable'
     && incompleteTable.steps.find((step) => step.id === 'reference1-unavailable')?.calculation ===
       (incomplete.status === 'unavailable' ? incomplete.reason : '')
-    && incompleteTable.steps.find((step) => step.id === 'reference2-value')?.result === '+2.3684 pp');
+    && incompleteTable.steps.find((step) => step.id === 'reference2-value')?.result === '+4.5000%');
 const zeroTable = buildBookmakerValueTable({
   bookmaker: 'Hollywoodbets', bookOdds: 1.9, pinnacle: reference,
   machine: parseMachineReference({ probabilityPct: '0', source: 'MM', version: 'v1', capturedAt: capture }),
@@ -397,7 +397,7 @@ const zeroTable = buildBookmakerValueTable({
 check('zero MM probability retains its value and EV without inventing finite fair odds',
   zeroTable.steps.find((step) => step.id === 'reference2-fair-odds')?.result === 'Unavailable at 0% probability'
     && zeroTable.steps.find((step) => step.id === 'reference2-odds-difference')?.result === 'Unavailable'
-    && zeroTable.steps.find((step) => step.id === 'reference2-value')?.result === '-52.6316 pp'
+    && zeroTable.steps.find((step) => step.id === 'reference2-value')?.result === '-100.0000%'
     && zeroTable.steps.find((step) => step.id === 'reference2-ev')?.result === '-100.0000%');
 const tinyTable = buildBookmakerValueTable({
   bookmaker: 'Hollywoodbets', bookOdds: 1.9, pinnacle: reference,
@@ -544,6 +544,23 @@ check('an unassigned selection is not silently combined or counted as a ticket',
 check('invalid stake and invalid prices are explicitly unavailable',
   reviewBetSlip([firstLeg], 'accumulator', NaN).issue != null
     && reviewBetSlip([{ ...firstLeg, odds: 0 }], 'accumulator', 1).potentialReturn == null);
+
+
+const screenReferenceProbability = (1 / 1.85) / (1 / 1.85 + 1 / 3.04 + 1 / 4.25);
+const screenComparison = compareReference(1.95, screenReferenceProbability);
+check('relative value uses bookmaker implied probability while preserving the original point gap',
+  screenComparison != null
+    && screenComparison.valueRelativePct.toFixed(4) === '-4.5917'
+    && screenComparison.shortfallRelativePct.toFixed(4) === '-4.5917'
+    && screenComparison.valuePp.toFixed(4) === '-2.3547'
+    && Math.abs(screenComparison.valueRelativePct
+      - 100 * (screenReferenceProbability - 1 / 1.95) / (1 / 1.95)) < 1e-12);
+check('relative value matches EV, positive value has no shortfall, zero probability loses 100 percent',
+  mm != null && mm.valueRelativePct === mm.benchmarkEvPct && mm.shortfallRelativePct === 0
+    && zero != null && zero.valueRelativePct === -100 && zero.shortfallRelativePct === -100);
+check('relative value is neutral at bookmaker break-even',
+  compareReference(2, 0.5)?.valueRelativePct === 0
+    && compareReference(2, 0.5)?.shortfallRelativePct === 0);
 
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exitCode = 1;

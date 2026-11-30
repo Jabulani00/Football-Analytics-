@@ -102,6 +102,9 @@ export type ReferenceMetrics = {
   impliedBookProbability: number;
   valuePp: number;
   shortfallPp: number;
+  /** Relative probability gap divided by bookmaker implied probability, in percent. */
+  valueRelativePct: number;
+  shortfallRelativePct: number;
   benchmarkEvPct: number;
   shortfallUnitsPerUnit: number;
   oddsDifference: number | null;
@@ -119,6 +122,9 @@ export function compareReference(bookOdds: number, probability: number): Referen
   return {
     probability, fairOdds, impliedBookProbability, valuePp,
     shortfallPp: Math.min(valuePp, 0),
+    // (P_ref - P_book) / P_book * 100 = (P_ref * bookOdds - 1) * 100.
+    valueRelativePct: benchmarkEvPct,
+    shortfallRelativePct: Math.min(benchmarkEvPct, 0),
     benchmarkEvPct,
     shortfallUnitsPerUnit: Math.max(0, -benchmarkEvPct / 100),
     oddsDifference: fairOdds == null ? null : bookOdds - fairOdds,

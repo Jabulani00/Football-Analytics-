@@ -76,7 +76,7 @@ function PanelForTab({
     case 'unity':
       return <UnityFinderPanel />;
     case 'skeleton':
-      return <StrategyBuilderPanel />;
+      return <StrategyBuilderPanel selectedLegs={slip.legs} onToggleLeg={slip.toggleLeg} />;
     case 'tables':
       return <StatsTablesPanel showCatalogue={showTableCatalogue} />;
     case 'additional':
