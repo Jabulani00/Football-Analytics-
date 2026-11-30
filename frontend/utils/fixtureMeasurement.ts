@@ -289,6 +289,12 @@ export type MeasureFixtureInput = {
   weights?: PegWeights;
   /** Override registered approach; default goals ↑ for FT BTTS. */
   approach?: GoalsApproach;
+  /**
+   * When false, skip the heavy left-tools board (DA / opposite rebuilds) so the
+   * fixture list can score without blowing memory. Open a card with detail:true
+   * for the full skeleton.
+   */
+  detail?: boolean;
 };
 
 /* ----------------------------------------------------------------- helpers */
@@ -884,10 +890,22 @@ function scoreLimiting(home: SideSnapshot, away: SideSnapshot, weight: number): 
   return { groupId: 'limiting', weight, earned: earnFromHits(weight, hits), hits };
 }
 
-function scoreDaPower(left: LeftToolsBoard, weight: number): GroupScore {
+function scoreDaPower(left: LeftToolsBoard, home: SideSnapshot, away: SideSnapshot, weight: number): GroupScore {
   const ha = left.daHomeAway.filter((f) => f.ok).length;
   const hf = left.daHalves.filter((f) => f.ok).length;
   const op = left.opposites.filter((f) => f.ok).length;
+  // Light path (no left board): use venue BTTS gap + trigger as a cheap DA proxy.
+  if (!left.daHomeAway.length && !left.daHalves.length && !left.opposites.length) {
+    const venueGap = home.venueBtts != null && away.venueBtts != null
+      ? Math.abs(home.venueBtts - away.venueBtts) : null;
+    const triggerOk = (home.scAvg ?? 0) >= 1 && (home.concAvg ?? 0) >= 1
+      && (away.scAvg ?? 0) >= 1 && (away.concAvg ?? 0) >= 1;
+    const hits: ComponentHit[] = [
+      { id: 'da_venue_gap', label: 'Venue BTTS gap (light DA)', share: 0.5, ok: (venueGap ?? 0) >= 15, detail: venueGap == null ? 'n/a' : `Δ${Math.round(venueGap)}%` },
+      { id: 'da_trigger', label: 'Both sides trigger', share: 0.5, ok: triggerOk, detail: 'Sc/m & Conc/m ≥ 1 both sides' },
+    ];
+    return { groupId: 'da_power', weight, earned: earnFromHits(weight, hits), hits };
+  }
   const hits: ComponentHit[] = [
     { id: 'da_ha', label: 'Home/Away DA lean', share: 0.4, ok: ha > 0, detail: `${ha} flag(s)` },
     { id: 'da_hf', label: '1H/2H DA lean', share: 0.3, ok: hf > 0, detail: `${hf} flag(s)` },
@@ -975,7 +993,8 @@ export function measureFixture(input: MeasureFixtureInput): FixtureMeasurement {
     ? bttsMix(home.character.n, away.character.n)
     : null;
 
-  const left = input.stats && eligible ? buildLeft(input.stats, home, away) : emptyLeft();
+  const wantDetail = input.detail !== false;
+  const left = input.stats && eligible && wantDetail ? buildLeft(input.stats, home, away) : emptyLeft();
   const right = eligible ? buildRight(home, away, approach, letter) : emptyRight();
   const register = eligible
     ? buildRegister(right, approach)
@@ -997,7 +1016,7 @@ export function measureFixture(input: MeasureFixtureInput): FixtureMeasurement {
         scoreLeagueProb(home, away, weights.league_prob),
         scoreCharacters(home, away, weights.characters),
         scoreLimiting(home, away, weights.limiting),
-        scoreDaPower(left, weights.da_power),
+        scoreDaPower(left, home, away, weights.da_power),
         scoreEnhancer(right, weights.enhancer),
         scoreLast5(home, away, right, weights.last5),
         scoreHalfRelation(home, away, left, weights.half_relation),

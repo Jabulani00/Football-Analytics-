@@ -306,10 +306,11 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
   // reads the league exports, the last-results explorer reads season fixtures.
   const singleNeedsExport = callMode === 'single' && singleMode === 'stat';
   const singleNeedsFixtures = callMode === 'single' && singleMode === 'results';
-  // Measure mode scores upcoming fixtures from league exports + season fixtures
-  // (last-game / hunger reads) for the capped leagues only.
+  // Measure mode scores upcoming fixtures from league exports for a small capped
+  // set of leagues. Season fixtures are skipped here — they OOM the tab when
+  // rebuilt for every league; last-game/hunger use last5 tables instead.
   const measureNeedsExport = callMode === 'measure';
-  const measureNeedsFixtures = callMode === 'measure';
+  const measureNeedsFixtures = false;
   // A child strategy also needs the PARENT's data, to compute the parent's teams.
   const parentConfig = childOfId ? saved.find((s) => s.id === childOfId)?.config : undefined;
   const parentNeedsExport = parentConfig ? needsExport(parentConfig.conditions) : false;
@@ -334,8 +335,10 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
 
   // Fixtures mode builds season stats only for the most active ongoing leagues
   // that actually have upcoming fixtures — bounding the API load (Teams-mode
-  // fixtures conditions still cover every league).
+  // fixtures conditions still cover every league). Measure uses a tighter cap
+  // so the probability checker cannot OOM the tab.
   const FIXTURE_LEAGUE_CAP = 24;
+  const MEASURE_LEAGUE_CAP = 8;
   const fixtureCompIds = useMemo(() => {
     const live = new Set(liveLeagues.map((l) => l.id));
     const counts = new Map<number, number>();
@@ -343,18 +346,19 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
       if (!live.has(fx.competition.id) || fx.home.id == null || fx.away.id == null) continue;
       counts.set(fx.competition.id, (counts.get(fx.competition.id) ?? 0) + 1);
     }
-    return new Set([...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, FIXTURE_LEAGUE_CAP).map(([id]) => id));
-  }, [liveLeagues, up.fixtures]);
+    const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+    const cap = measureNeedsExport ? MEASURE_LEAGUE_CAP : FIXTURE_LEAGUE_CAP;
+    return new Set(ranked.slice(0, cap).map(([id]) => id));
+  }, [liveLeagues, up.fixtures, measureNeedsExport]);
   // Bound new season data requests in Fixtures mode. The results can also use
   // cached queries from leagues the Builder has already loaded.
-  // Measure mode also pulls season fixtures for the capped leagues (last-game / hunger).
   const needFixturesFor = (compId: number) => {
     if (measureNeedsFixtures) return fixtureCompIds.has(compId);
     return resultMode === 'teams'
       ? (teamsNeedFixtures || ((wantBacktest || rfsNeedsFixtures || singleNeedsFixtures || parentNeedsFixtures) && fixtureCompIds.has(compId)))
       : ((teamsNeedFixtures || rfsNeedsFixtures) && fixtureCompIds.has(compId));
   };
-  // Measure mode always pulls exports for the capped fixture leagues only.
+  // Measure mode pulls exports only for the measure-capped leagues.
   const needExportFor = (compId: number) => {
     if (measureNeedsExport) return fixtureCompIds.has(compId);
     return resultMode === 'teams' ? wantExport : wantExport && fixtureCompIds.has(compId);
@@ -809,7 +813,7 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
         <FixtureMeasurementPanel
           fixtures={up.fixtures.filter((fx) => fixtureCompIds.has(fx.competition.id))}
           bundles={bundles}
-          loading={up.loading || exportResults.some((r) => r.isLoading || r.isFetching) || fixtureResults.some((r) => r.isLoading || r.isFetching)}
+          loading={up.loading || exportResults.some((r) => r.isLoading || r.isFetching)}
           narrow={narrow}
         />
       ) : callMode === 'peg' ? (

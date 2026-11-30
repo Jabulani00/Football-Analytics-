@@ -115,10 +115,16 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
     return m;
   }, [bundles]);
 
+  // Cap how many upcoming fixtures we score in one pass — full boards are only
+  // built when a card is opened (detail:true), which keeps the tab from OOM'ing.
+  const MEASURE_FIXTURE_CAP = 60;
   const rows = useMemo(() => {
     const out: MeasureListItem<Fixture>[] = [];
+    let seen = 0;
     for (const fx of fixtures) {
       if (fx.home.id == null || fx.away.id == null) continue;
+      if (seen >= MEASURE_FIXTURE_CAP) break;
+      seen += 1;
       const bundle = bundleByComp.get(fx.competition.name);
       const measurement = measureFixture({
         homeName: fx.home.name,
@@ -127,10 +133,11 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
         awayId: fx.away.id,
         competition: fx.competition.name,
         stats: bundle?.stats,
-        fixtures: bundle?.fixtures,
+        fixtures: null,
         market,
         weights,
         approach,
+        detail: false,
       });
       out.push({
         key: String(fx.id),
@@ -144,6 +151,26 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
     }
     return sortMeasurements(out, sort);
   }, [fixtures, bundleByComp, market, weights, sort, approach]);
+
+  const openDetail = useMemo(() => {
+    if (!openKey) return null;
+    const row = rows.find((r) => r.key === openKey);
+    if (!row) return null;
+    const bundle = bundleByComp.get(row.competition);
+    return measureFixture({
+      homeName: row.homeName,
+      homeId: row.source.home.id,
+      awayName: row.awayName,
+      awayId: row.source.away.id,
+      competition: row.competition,
+      stats: bundle?.stats,
+      fixtures: null,
+      market,
+      weights,
+      approach,
+      detail: true,
+    });
+  }, [openKey, rows, bundleByComp, market, weights, approach]);
 
   const leagueOptions = useMemo(() => {
     const names = [...new Set(rows.map((r) => r.competition))].sort();
@@ -179,7 +206,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
     <View style={styles.wrap}>
       <Text style={styles.hint}>
         Skeleton probability checker — left tools · right strategy · register the score · peg graders (Gr1=7 … Gr7=1).
-        Gate: overall ≥ 8 · home ≥ 4 · away ≥ 4. Venue BTTS floor {BTTS_PROB_FLOOR}%. Listing stays untouched.
+        Gate: overall ≥ 8 · home ≥ 4 · away ≥ 4. Venue BTTS floor {BTTS_PROB_FLOOR}%. Scans top leagues only; tap a fixture for the full board (keeps memory light).
       </Text>
 
       <View style={[styles.row, narrow && styles.col]}>
@@ -290,7 +317,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
           <View style={styles.list}>
             {visible.map((r) => {
               const open = openKey === r.key;
-              const m = r.measurement;
+              const m = open && openDetail ? openDetail : r.measurement;
               const ruleHits = m.rule1.filter((s) => s.ok).length;
               return (
                 <Pressable
