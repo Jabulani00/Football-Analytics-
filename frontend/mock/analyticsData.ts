@@ -34,8 +34,6 @@ export const ANALYTICS_TABS: { id: AnalyticsTab; label: string }[] = [
   { id: 'finder', label: '🔎 Bet Finder' },
   { id: 'streams', label: 'Streams' },
   { id: 'strategies', label: 'Strategies' },
-  { id: 'odds', label: 'Odds Page 1' },
-  { id: 'odds2', label: 'Odds Page 2' },
   { id: 'hollywood', label: 'Hollywoodbets' },
   { id: 'betway', label: 'Betway' },
   { id: 'betslip', label: 'Bet Slip' },
