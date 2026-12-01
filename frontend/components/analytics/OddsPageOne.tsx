@@ -56,6 +56,10 @@ export default function OddsPageOne({ live, selectedLegs, onAddLeg }: {
   [live.events, live.observedAt, live.tournamentId, live.categoryId, live.source?.tournamentName]);
   const analyses = useMemo(() => buildPageOneAnalyses(fixtures, live.events, live.rows, live.marketRows),
     [fixtures, live.events, live.rows, live.marketRows]);
+  const lookupStatuses = [...live.modelLookupStatuses.values()];
+  const availableModelCount = lookupStatuses.filter(status => status.state === 'available').length;
+  const pendingModelCount = lookupStatuses.filter(status =>
+    status.state === 'pending' || status.state === 'queued' || status.state === 'loading').length;
   const filtered = fixtures.filter(f => !agreement || assessMarketOpinion(analyses.get(f.id)?.teams ?? []).status === agreement);
   return <View style={styles.container}>
     <Text accessibilityRole="header" style={styles.title}>Odds Page 1</Text>
@@ -70,11 +74,19 @@ export default function OddsPageOne({ live, selectedLegs, onAddLeg }: {
           { value: 'no_model', label: 'MM unavailable' }, { value: 'model_tie', label: 'MM tied' }, { value: 'unavailable', label: 'Prices unavailable' }]} />
     </View>
     <Text style={styles.text}>{filtered.length} of {fixtures.length} fixtures match the comparison filter. Additional classification filters apply below.</Text>
+    {fixtures.length > 0 ? <Text style={styles.text}>
+      OddAlerts MM coverage: {availableModelCount} of {fixtures.length} fixtures have valid 1X2 probabilities
+      {pendingModelCount > 0 ? ` · ${pendingModelCount} lookups pending` : ''}.
+    </Text> : null}
     <BookmakerFixtures key={`${live.categoryId}-${live.tournamentId}`} fixtures={filtered} selectedLegs={selectedLegs} onToggleLeg={onAddLeg} showLocationFilters={false}
       marketView={marketView}
       renderFixtureAnalysis={fixture => {
         const analysis = analyses.get(fixture.id);
+        const modelStatus = live.modelLookupStatuses.get(Number(fixture.id));
         return analysis ? <>
+          <Text style={styles.text}>
+            OddAlerts MM status: {modelStatus?.message ?? 'Lookup has not started.'}
+          </Text>
           <Opinion title="Home/away MM and Bookie T1/T2" selections={analysis.teams} teamPair />
           {analysis.markets.filter(m => marketView === 'all' || (marketView === 'three_way' ? m.selections.length === 3 : m.selections.length === 2))
             .map(m => <Opinion key={m.title} title={m.title} selections={m.selections} />)}

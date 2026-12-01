@@ -3,12 +3,54 @@ import { websitePriceFromNet } from './bookmakerClassification';
 import { BET_TYPE, isMarketOpenStatus, type HbEvent } from './hollywoodTypes';
 import type { FusionRow, MarketRow } from './hollywoodFusion';
 import { assessPair, type Price } from './bookmakerClassification';
+import type { ModelProbs } from './hollywoodFusion';
+import type { Probability } from './oddAlerts';
 
 export type OpinionSelection = { name: string; price: Price; probability: number | null };
 export type MarketOpinion = {
   bookOrder: string[]; machineOrder: string[];
   status: 'agree' | 'disagree' | 'no_preference' | 'no_model' | 'model_tie' | 'unavailable';
 };
+
+export type ParsedOddAlertsModelProbability =
+  | { state: 'missing_probability' }
+  | { state: 'invalid_probability' }
+  | { state: 'available'; model: ModelProbs; unavailableMarkets: string[] };
+
+function probabilityFraction(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100
+    ? value / 100
+    : null;
+}
+
+/** Keep only probabilities actually returned by OddAlerts; never fill gaps with defaults. */
+export function parseOddAlertsModelProbability(
+  probability: Probability | null | undefined,
+): ParsedOddAlertsModelProbability {
+  if (probability == null) return { state: 'missing_probability' };
+
+  const home = probabilityFraction(probability.home_win);
+  const draw = probabilityFraction(probability.draw);
+  const away = probabilityFraction(probability.away_win);
+  if (home == null || draw == null || away == null) return { state: 'invalid_probability' };
+
+  const model: ModelProbs = { home, draw, away };
+  const unavailableMarkets: string[] = [];
+  const optionalMarkets: { key: string; label: string; modelKey: keyof ModelProbs }[] = [
+    { key: 'btts', label: 'Both Teams to Score', modelKey: 'btts' },
+    { key: 'o05', label: 'Total Goals 0.5', modelKey: 'over05' },
+    { key: 'o15', label: 'Total Goals 1.5', modelKey: 'over15' },
+    { key: 'o25', label: 'Total Goals 2.5', modelKey: 'over25' },
+    { key: 'o35', label: 'Total Goals 3.5', modelKey: 'over35' },
+  ];
+  for (const market of optionalMarkets) {
+    const value = probabilityFraction(probability[market.key]);
+    if (value == null) unavailableMarkets.push(market.label);
+    else model[market.modelKey] = value;
+  }
+
+  return { state: 'available', model, unavailableMarkets };
+}
 
 /** Rank the same market's outcomes. Never substitute bookmaker probabilities for MM. */
 export function assessMarketOpinion(selections: readonly OpinionSelection[]): MarketOpinion {
