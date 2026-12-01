@@ -1,5 +1,3 @@
-import PowerDynamicBookmakerSector from '@/components/match-detail/PowerDynamicBookmakerSector';
-import { powerDynamicBookmakerScope } from '@/utils/powerDynamicBookmakerScope';
 ﻿import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -156,9 +154,6 @@ export default function PowerDynamicCallSearch({
     if (library.phase !== 'ready' || aspectIds.length === 0) return [];
     return scorePowerDynamicLibrary(aspectIds, dateKey).filter((hit) => hit.percent > 0);
   }, [library.phase, library.revision, selectionKey, dateKey, aspectIds]);
-  const bookmakerFixtures = useMemo(() => powerDynamicBookmakerScope(library.packs, dateKey,
-    aspectIds.length ? new Set(rankedHits.map(hit => hit.fixtureId)) : undefined),
-    [library.packs, dateKey, aspectIds.length, rankedHits]);
   const needle = query.trim().toLowerCase();
   const visibleGroups = groups
     .map((group) => ({
@@ -210,7 +205,7 @@ export default function PowerDynamicCallSearch({
             <Text style={[styles.calcEntryText, tabId === 'calculations' && styles.calcEntryTextOn]}>Power dynamic calculations</Text>
           </Pressable>
           <SubTabBar
-            tabs={[...POWER_DYNAMIC_CALLS.map((item) => ({ id: item.id, label: `${item.index}. ${item.name}` })), { id: 'bookmaker', label: '24. Bookmaker classifications' }]}
+            tabs={POWER_DYNAMIC_CALLS.map((item) => ({ id: item.id, label: `${item.index}. ${item.name}` }))}
             active={tabId}
             onChange={(id) => {
               setTabId(id);
@@ -395,7 +390,7 @@ export default function PowerDynamicCallSearch({
         )}
       </View>
 
-      {selected.length > 0 || tabId === 'bookmaker' ? (
+      {selected.length > 0 ? (
         <View style={styles.stage}>
           <SectorIntro
             title="Day"
@@ -407,10 +402,6 @@ export default function PowerDynamicCallSearch({
             onChange={setDateKey}
           />
         </View>
-      ) : null}
-
-      {tabId === 'bookmaker' && library.phase === 'ready' ? (
-        <PowerDynamicBookmakerSector key={dateKey + selectionKey + library.revision} fixtures={bookmakerFixtures} />
       ) : null}
 
       {library.phase !== 'ready' && selected.length > 0 ? (

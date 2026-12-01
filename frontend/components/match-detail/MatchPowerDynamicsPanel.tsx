@@ -1,4 +1,3 @@
-import PowerDynamicBookmakerSector from '@/components/match-detail/PowerDynamicBookmakerSector';
 import { useMemo, useState, type ReactNode } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import ColourVerificationPanel from '@/components/match-detail/ColourVerificationPanel';
@@ -44,7 +43,7 @@ import ImbangiView from '@/components/standings/ImbangiView';
 import { useFixtureBook1x2 } from '@/hooks/useFixtureBook1x2';
 import { useFixtureFormAnalysis } from '@/hooks/useFixtureFormAnalysis';
 import { useSeasonFixtures } from '@/hooks/useSeasonFixtures';
-import type { Fixture, Competition, H2HMatch, OddsByMarket, Probability, StandingRow } from '@/services/oddAlerts';
+import type { Competition, H2HMatch, OddsByMarket, Probability, StandingRow } from '@/services/oddAlerts';
 import type { SeasonMatch } from '@/utils/bhozomaEngine';
 import type { ImbangiScheduleMatch } from '@/utils/imbangiEngine';
 import type { H2HSplit } from '@/utils/h2hDisplay';
@@ -84,7 +83,6 @@ export const POWER_DYNAMICS_TABS = [
   { id: 'sudden_drop', label: '21. Sudden drop' },
   { id: 'sudden_pickup', label: '22. Sudden pick up' },
   { id: 'contested_leagues', label: '23. Contested leagues' },
-  { id: 'bookmaker', label: '24. Bookmaker classifications' },
   { id: 'struggle', label: '25. Struggle 2–3 games' },
 ] as const;
 
@@ -206,16 +204,6 @@ export default function MatchPowerDynamicsPanel({
   const [batetemeSub, setBatetemeSub] = useState<BatetemeSubId>('1');
 
   const like = useMemo(() => toStandingLike(standings), [standings]);
-  const bookmakerScope = useMemo<Fixture[]>(() => fixtureId != null && kickoffUnix != null ? [{
-    id: fixtureId, status: 'NS', rawStatus: 'NS', minute: null, addedTime: null,
-    kickoffUnix, kickoff: new Date(kickoffUnix * 1000).toISOString(), gender: 'men', kind: 'club',
-    home: { id: homeId, name: homeName, goals: null, position: null },
-    away: { id: awayId, name: awayName, goals: null, position: null },
-    seasonId, season: seasonName,
-    competition: { id: competitionId, name: competitionName, country: competitionCountry,
-      type: competitionType ?? '', isCup: false, isFriendly: false },
-  }] : [], [fixtureId, kickoffUnix, homeId, homeName, awayId, awayName, seasonId, seasonName,
-    competitionId, competitionName, competitionCountry, competitionType]);
   const oa1x2Ready = ftOdds(odds, 'home') != null && ftOdds(odds, 'away') != null;
   const book = useFixtureBook1x2({
     homeName,
@@ -449,8 +437,6 @@ export default function MatchPowerDynamicsPanel({
 
   const body = (() => {
     switch (view) {
-      case 'bookmaker':
-        return <PowerDynamicBookmakerSector fixtures={bookmakerScope} />;
       case 'call':
         return <PowerDynamicCallSearch />;
       case 'baseline':
