@@ -190,3 +190,11 @@ export function filterBookFixtures(
   }
   return selected.map(({ fixture }) => fixture);
 }
+
+/** Three-way result markets only; three selections alone do not establish opposition. */
+export function isThreeWayMarket(market: BookMarket): boolean {
+  const name = market.name.trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
+  return market.selections.length === 3
+    && /^(?:full time|half time|match result|1x2|win draw win|(?:1st|2nd|first|second) half(?: result)?|handicap(?:\s*[+-]?\d+(?:\.\d+)?)?)$/.test(name)
+    && market.selections.some(s => /^(?:draw|x)(?:\s*\([+-]?\d+(?:\.\d+)?\))?$/i.test(s.name.trim()));
+}

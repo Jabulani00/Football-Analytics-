@@ -1,12 +1,16 @@
 import { isBookmakerSelected } from '@/services/bookmakerSelection';
 import type { BetSlipLeg } from '@/types/analytics';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import FilterDropdown from '@/components/shared/FilterDropdown';
-import { assessPair, assessTeams, filterBookFixtures, opposingPairs, parseFixtureGapSettings,
+import { assessPair, assessTeams, filterBookFixtures, opposingPairs, isThreeWayMarket, parseFixtureGapSettings,
   type BookFixture, type FixtureFilters, type FixtureGapInput, type Price } from '@/services/bookmakerClassification';
 import { fonts, spacing, theme } from '@/styles/theme';
 
+type PageOneOptions = {
+  marketView?: 'all' | 'three_way' | 'opposing';
+  renderFixtureAnalysis?: (fixture: BookFixture) => ReactNode;
+};
 const EMPTY: FixtureFilters = { query: '', country: '', competition: '', group: '', orientation: '', category: '', preference: '', side: '', gapSize: '', gapOrder: '' };
 const DEFAULT_GAP: FixtureGapInput = { boundary: '1.50', min: '', max: '' };
 const price = (value: number | null) => value == null ? 'Unavailable' : String(value);
@@ -41,10 +45,10 @@ export function BookmakerAssessment({ fixture, gapBoundary = 1.5 }: { fixture: B
     </> : <Text style={styles.text}>Unavailable - both home and away prices must be open and valid.</Text>}
   </View>;
 }
-function FixtureCard({ fixture, loadMarkets, selectedLegs, onToggleLeg, gapBoundary }: {
+function FixtureCard({ fixture, loadMarkets, selectedLegs, onToggleLeg, gapBoundary, marketView, renderFixtureAnalysis }: {
   fixture: BookFixture; loadMarkets: (id: string) => Promise<BookFixture>;
   selectedLegs: readonly BetSlipLeg[]; onToggleLeg?: (leg: BetSlipLeg) => void; gapBoundary: number;
-}) {
+} & PageOneOptions) {
   const [expanded, setExpanded] = useState(false);
   const [detail, setDetail] = useState<BookFixture | null>(null);
   const [loading, setLoading] = useState(false);
@@ -71,6 +75,7 @@ function FixtureCard({ fixture, loadMarkets, selectedLegs, onToggleLeg, gapBound
         selectedLegs={selectedLegs} onToggleLeg={onToggleLeg} />
     )}</View>
     <BookmakerAssessment fixture={fixture} gapBoundary={gapBoundary} />
+    {renderFixtureAnalysis?.(fixture)}
     <Text style={styles.note}>Prices observed: {fixture.observedAt ? time(fixture.observedAt) : 'Time unavailable'}. Draw excluded from classification.</Text>
     <Pressable accessibilityRole="button" accessibilityState={{ expanded }} disabled={loading}
       onPress={() => expanded ? setExpanded(false) : void load()} style={styles.button}>
@@ -80,7 +85,8 @@ function FixtureCard({ fixture, loadMarkets, selectedLegs, onToggleLeg, gapBound
     {expanded && detail && !loading && !error ? <>
       <Text style={styles.note}>Market prices observed: {detail.observedAt ? time(detail.observedAt) : 'Time unavailable'}</Text>
       {detail.markets.length === 0 ? <Text style={styles.text}>No markets returned by the bookmaker.</Text> : null}
-      {detail.markets.map((market) => <View key={market.id} style={styles.assessment}>
+      {detail.markets.filter(market => !marketView || (marketView === 'all' ? isThreeWayMarket(market) || opposingPairs(market).length > 0
+        : marketView === 'three_way' ? isThreeWayMarket(market) : opposingPairs(market).length > 0)).map((market) => <View key={market.id} style={styles.assessment}>
         <Text style={styles.heading}>{market.name}{market.line != null ? ` / Line ${market.line}` : ''}</Text>
         <View style={styles.row}>{market.selections.map((selection, index) =>
           <BookmakerSelectionButton key={selection.betSlipLeg?.id ?? index} selection={selection} selectedLegs={selectedLegs} onToggleLeg={onToggleLeg} />
@@ -96,10 +102,10 @@ function FixtureCard({ fixture, loadMarkets, selectedLegs, onToggleLeg, gapBound
     </> : null}
   </View>;
 }
-export default function BookmakerFixtures({ fixtures, loadMarkets, showLocationFilters = true, selectedLegs = [], onToggleLeg }: {
+export default function BookmakerFixtures({ fixtures, loadMarkets, showLocationFilters = true, selectedLegs = [], onToggleLeg, marketView, renderFixtureAnalysis }: {
   fixtures: BookFixture[]; loadMarkets: (id: string) => Promise<BookFixture>; showLocationFilters?: boolean;
   selectedLegs?: readonly BetSlipLeg[]; onToggleLeg?: (leg: BetSlipLeg) => void;
-}) {
+} & PageOneOptions) {
   const [filters, setFilters] = useState<FixtureFilters>(EMPTY);
   const [gapInput, setGapInput] = useState<FixtureGapInput>(DEFAULT_GAP);
   const [page, setPage] = useState(0);
@@ -147,7 +153,8 @@ export default function BookmakerFixtures({ fixtures, loadMarkets, showLocationF
     {filtered.length === 0 && gap.status === 'valid' ? <Text style={styles.text}>No fixtures match these filters.</Text> : null}
     {gap.status === 'valid' ? filtered.slice(current * 10, (current + 1) * 10).map((fixture) =>
       <FixtureCard key={`${fixture.bookmaker}-${fixture.id}`} fixture={fixture} loadMarkets={loadMarkets}
-        selectedLegs={selectedLegs} onToggleLeg={onToggleLeg} gapBoundary={gap.settings.boundary} />) : null}
+        selectedLegs={selectedLegs} onToggleLeg={onToggleLeg} gapBoundary={gap.settings.boundary}
+        marketView={marketView} renderFixtureAnalysis={renderFixtureAnalysis} />) : null}
     <View style={styles.row}>
       <Pressable accessibilityRole="button" disabled={current === 0} onPress={() => setPage(current - 1)}><Text style={styles.heading}>Previous</Text></Pressable>
       <Pressable accessibilityRole="button" disabled={current + 1 >= pages} onPress={() => setPage(current + 1)}><Text style={styles.heading}>Next</Text></Pressable>

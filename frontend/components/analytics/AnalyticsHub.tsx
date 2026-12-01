@@ -1,3 +1,4 @@
+import OddsPageOne from '@/components/analytics/OddsPageOne';
 import { useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
@@ -34,7 +35,7 @@ import type { AnalyticsTab } from '@/types/analytics';
 import { fonts, spacing, theme } from '@/styles/theme';
 
 function focusForTab(tab: AnalyticsTab): PredictFocus {
-  if (tab === 'footy' || tab === 'odds') return 'goals';
+  if (tab === 'footy' || tab === 'odds' || tab === 'odds2') return 'goals';
   if (tab === 'tables' || tab === 'additional' || tab === 'streams' || tab === 'strategies' || tab === 'hollywood' || tab === 'betway') return 'result';
   return 'all';
 }
@@ -92,6 +93,8 @@ function PanelForTab({
     case 'strategies':
       return <StrategiesPanel live={live} onAddLeg={slip.addLeg} />;
     case 'odds':
+      return <OddsPageOne live={live} onAddLeg={slip.toggleLeg} selectedLegs={slip.legs} />;
+    case 'odds2':
       return <OddsFusionPanel live={live} onAddLeg={slip.toggleLeg} selectedLegs={slip.legs} />;
     case 'hollywood':
       return <HollywoodOddsPanel onAddLeg={slip.toggleLeg} selectedLegs={slip.legs} />;
@@ -109,7 +112,7 @@ export default function AnalyticsHub({ onBack: _onBack }: AnalyticsHubProps) {
   const [showUpcoming, setShowUpcoming] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
   const panelY = useRef(0);
-  const needsPopularOdds = activeTab === 'strategies' || activeTab === 'odds';
+  const needsPopularOdds = activeTab === 'strategies' || activeTab === 'odds' || activeTab === 'odds2';
   const live = useHollywoodPopularOdds(needsPopularOdds);
   const slip = useAnalyticsBetSlip();
 

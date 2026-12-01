@@ -14,7 +14,7 @@ The phone header is a **Menu** sheet. On a wide screen the same pages are text l
 | `/league/:id` | League | Results, standings, top scorers, form, over/under, HT/FT, odds |
 | `/match/:id` | Match | Summary, goal distributions, table/odds, H2H, lineups, power dynamics |
 | `/team/:slug` | Team | That club’s upcoming fixtures |
-| `/analytics` | Analytics hub | Overview, stats tables, additional families, Footy Stats, predictions, bet finder, streams, strategies, odds fusion, Hollywoodbets, bet slip |
+| `/analytics` | Analytics hub | Overview, stats tables, additional families, Footy Stats, predictions, bet finder, streams, strategies, Odds Page 1 (classifications and MM/bookmaker agreement), Odds Page 2 (model, value, and Pinnacle comparisons), Hollywoodbets, Betway, bet slip |
 | `/sl-stats` | SL-STATS | Finished league form, two quick filters, and a top board across the busiest leagues |
 | `/additional-stats` | Additional stats | Points per game, series, five full-time patterns, league averages |
 | `/stats-ordinary` | Stats ordinary | Scoreline rates for full time, 1st half, or 2nd half, top 200 |
@@ -296,7 +296,7 @@ Hollywood hunt storage is the Supabase project linked from the root scripts (`np
 
 ## Tests
 
-`frontend` `npm test` runs the offline scripts in order, including league tables, standings timing, recommendations, motivation, power dynamics, Hollywood hunt, SL-STATS, the stats builder, and the stats-table adapter. They do not call OddAlerts. Run one file with:
+`frontend` `npm test` runs the offline scripts in order, including league tables, recommendations, Power Dynamics, bookmaker classifications, Odds Page 1 model/bookmaker comparisons, and the stats-table adapter. They do not call OddAlerts. Run one file with:
 
 ```bash
 cd frontend
