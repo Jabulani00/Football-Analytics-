@@ -185,12 +185,12 @@ function snapshotFixture(event: BetwayEvent): BookFixture {
   return { ...board, home: price(board.home), draw: price(board.draw), away: price(board.away) };
 }
 
-function snapshotListings(signal: AbortSignal) {
+function snapshotListings(signal: AbortSignal, bookmakerOnly = false) {
   const abortableFetch: typeof fetch = (input, init) => fetch(input, { ...init, signal });
   return Promise.allSettled([
     Promise.resolve().then(() => huntStoreFromEnv().currentListing({ limit: 20_000 })),
     fetchBetwayHunt(undefined, abortableFetch),
-    fetchOddsMarkets(signal),
+    bookmakerOnly ? Promise.resolve([]) : fetchOddsMarkets(signal),
   ] as const);
 }
 
@@ -203,7 +203,7 @@ export function loadStrategyOddsReview(fixtures: readonly Fixture[], signal: Abo
 }
 
 async function loadStrategyOddsFusion(
-  fixture: Fixture, signal: AbortSignal, listings: ReturnType<typeof snapshotListings>,
+  fixture: Fixture, signal: AbortSignal, listings: ReturnType<typeof snapshotListings>, bookmakerOnly = false,
 ): Promise<StrategyOddsResult> {
   checkActive(signal);
   const fixtures: BookFixture[] = [];
@@ -227,7 +227,7 @@ async function loadStrategyOddsFusion(
   const abortableFetch: typeof fetch = (input, init) => fetch(input, { ...init, signal });
   const [[hollywood, betway], [pinnacle]] = await Promise.all([
     listings,
-    Promise.allSettled([loadPinnacle(fixture, signal, listings)]),
+    Promise.allSettled([bookmakerOnly ? Promise.resolve([]) : loadPinnacle(fixture, signal, listings)]),
   ]);
   checkActive(signal);
 
@@ -287,12 +287,31 @@ async function loadStrategyOddsFusion(
     }
   }
 
-  if (pinnacle.status === 'rejected') issues.push('Pinnacle prices could not be loaded.');
-  else if (pinnacle.value.length === 0 || !pinnacle.value.some((match) => match.markets.length > 0)) {
-    issues.push('No Pinnacle prices were returned for this fixture.');
-  } else {
-    pinnacleOdds = pinnacle.value;
-    pinnacleCapturedAt = new Date().toISOString();
+  if (!bookmakerOnly) {
+    if (pinnacle.status === 'rejected') issues.push('Pinnacle prices could not be loaded.');
+    else if (pinnacle.value.length === 0 || !pinnacle.value.some((match) => match.markets.length > 0)) {
+      issues.push('No Pinnacle prices were returned for this fixture.');
+    } else {
+      pinnacleOdds = pinnacle.value;
+      pinnacleCapturedAt = new Date().toISOString();
+    }
   }
   return { fixtures, issues, pinnacleOdds, pinnacleCapturedAt, loadMarkets };
+}
+
+/** Website classifications only; share listings and bound concurrent fixture requests. */
+export async function loadPowerDynamicBookmakerReview(fixtures: readonly Fixture[], signal: AbortSignal) {
+  const listings = snapshotListings(signal, true);
+  const results: { fixture: Fixture; odds: StrategyOddsResult }[] = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(4, fixtures.length) }, async () => {
+    while (next < fixtures.length) {
+      checkActive(signal);
+      const fixture = fixtures[next++];
+      const odds = await loadStrategyOddsFusion(fixture, signal, listings, true);
+      checkActive(signal);
+      results.push({ fixture, odds });
+    }
+  }));
+  return results;
 }
