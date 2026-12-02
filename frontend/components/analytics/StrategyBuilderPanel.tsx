@@ -8,6 +8,7 @@ import type { StyleProp, ViewStyle } from 'react-native';
 import { useQueries, useQuery } from '@tanstack/react-query';
 
 import FixtureMeasurementPanel from '@/components/analytics/FixtureMeasurementPanel';
+import PowerValueStrategyAside from '@/components/analytics/PowerValueStrategyAside';
 import PowerDynamicCallSearch from '@/components/match-detail/PowerDynamicCallSearch';
 import DragScroll from '@/components/shared/DragScroll';
 import FilterDropdown from '@/components/shared/FilterDropdown';
@@ -23,6 +24,17 @@ import { nextFixtureFor, normaliseTeam, type UpcomingLite } from '@/utils/statsG
 import { charactersFromFixtures, charactersFromStats, colourTint, levelGlyph, type TeamCharacterRead } from '@/utils/statsCharacters';
 import { timeSpan } from '@/services/perfLog';
 import { ordinaryRfsForStat, recentFormForStat, type RecentForm, type StatRfs } from '@/utils/fixtureRfs';
+import {
+  addPowerEntry,
+  createPowerStrategy,
+  loadPowerActiveId,
+  loadPowerStrategies,
+  removePowerEntry,
+  savePowerActiveId,
+  savePowerStrategies,
+  type PowerStrategyDraft,
+  type PowerValueStrategy,
+} from '@/utils/powerDynamicValueStrategy';
 import { teamResultsFromFixtures, type TeamResult } from '@/utils/teamResults';
 import { RESULT_FILTERS, LAST_RESULT_WINDOWS } from '@/utils/lastResults';
 import {
@@ -198,13 +210,26 @@ function singleFromCondition(c: Condition): Partial<SingleState> {
   };
 }
 
-function PowerDynamicsInBuilder() {
+function PowerDynamicsInBuilder({
+  strategies,
+  onSaveValue,
+  onCreateStrategy,
+}: {
+  strategies: PowerValueStrategy[];
+  onSaveValue: (strategyId: string, draft: PowerStrategyDraft) => void;
+  onCreateStrategy: (name: string, draft: PowerStrategyDraft) => void;
+}) {
   return (
     <View style={styles.powerWrap}>
       <Text style={styles.callHint}>
-        The same calls as the Power dynamics page. Tick sectors and calculations together. A fixture has to hold every selected in-option.
+        The same calls as the Power dynamics page. Tick sectors and calculations together. A fixture has to hold every selected in-option. A number next to an in-option can be saved onto a local strategy.
       </Text>
-      <PowerDynamicCallSearch heading={false} />
+      <PowerDynamicCallSearch
+        heading={false}
+        strategies={strategies}
+        onSaveValue={onSaveValue}
+        onCreateStrategy={onCreateStrategy}
+      />
     </View>
   );
 }
@@ -279,6 +304,10 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
   // The call type: Peg / Single / Combo listing, Power dynamics, or Measure
   // (probability checker — sidecar scores, does not alter listing).
   const [callMode, setCallMode] = useState<CallMode>('peg');
+  const [powerStrategies, setPowerStrategies] = useState<PowerValueStrategy[]>(() => loadPowerStrategies());
+  const [powerActiveId, setPowerActiveId] = useState<string | null>(() => loadPowerActiveId());
+  useEffect(() => { savePowerStrategies(powerStrategies); }, [powerStrategies]);
+  useEffect(() => { savePowerActiveId(powerActiveId); }, [powerActiveId]);
   const [singleMode, setSingleMode] = useState<'stat' | 'results'>('stat');
   // In Combo, each added rule is either a graded call or a numeric call.
   const [comboKind, setComboKind] = useState<'graded' | 'numeric'>('graded');
@@ -695,7 +724,28 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
   const clearChild = () => setChildOfId(null);
   const removeStrategy = (id: string) => { remove(id); setActiveId((cur) => (cur === id ? null : cur)); setChildOfId((cur) => (cur === id ? null : cur)); };
 
-  const aside = (
+  const savePowerValue = (strategyId: string, draft: PowerStrategyDraft) => {
+    setPowerStrategies((current) => current.map((item) => (item.id === strategyId ? addPowerEntry(item, draft) : item)));
+    setPowerActiveId(strategyId);
+  };
+  const createPowerValueStrategy = (name: string, draft: PowerStrategyDraft) => {
+    const created = addPowerEntry(createPowerStrategy(name), draft);
+    setPowerStrategies((current) => [...current, created]);
+    setPowerActiveId(created.id);
+  };
+  const dropPowerValue = (strategyId: string, entryId: string) => {
+    setPowerStrategies((current) => current.map((item) => (item.id === strategyId ? removePowerEntry(item, entryId) : item)));
+  };
+  const aside = callMode === 'power' ? (
+    <View style={wide ? styles.asideWide : styles.asideStacked}>
+      <PowerValueStrategyAside
+        strategies={powerStrategies}
+        activeId={powerActiveId}
+        onSelect={setPowerActiveId}
+        onRemoveEntry={dropPowerValue}
+      />
+    </View>
+  ) : (
     <SavedStrategiesPanel
       saved={saved}
       activeId={activeId}
@@ -798,7 +848,11 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
       ) : null}
 
       {callMode === 'power' ? (
-        <PowerDynamicsInBuilder />
+        <PowerDynamicsInBuilder
+          strategies={powerStrategies}
+          onSaveValue={savePowerValue}
+          onCreateStrategy={createPowerValueStrategy}
+        />
       ) : callMode === 'measure' ? (
         <FixtureMeasurementPanel
           fixtures={up.fixtures.filter((fx) => fixtureCompIds.has(fx.competition.id))}

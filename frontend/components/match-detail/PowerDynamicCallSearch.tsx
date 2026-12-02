@@ -1,5 +1,5 @@
-﻿import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+﻿import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import CallReasonBlocks from '@/components/match-detail/CallReasonBlocks';
 import { SectorIntro } from '@/components/match-detail/PowerDynamicsSectors';
@@ -19,6 +19,11 @@ import { POWER_DYNAMIC_DAY_COUNT } from '@/services/powerDynamicCallLibrary';
 import { POWER_DYNAMIC_CALLS, powerDynamicCall, type PowerDynamicCallDef } from '@/utils/powerDynamicCalls';
 import { CALCULATION_CALL } from '@/utils/powerDynamicCalculationCalls';
 import { callAspectById, callAspectsFor } from '@/utils/powerDynamicCallSearch';
+import {
+  parseStrategyNumber,
+  type PowerStrategyDraft,
+  type PowerValueStrategy,
+} from '@/utils/powerDynamicValueStrategy';
 
 type InRow = {
   key: string;
@@ -65,9 +70,15 @@ function toggleId(current: string[], id: string): string[] {
 export default function PowerDynamicCallSearch({
   heading = true,
   source = 'sectors',
+  strategies = [],
+  onSaveValue,
+  onCreateStrategy,
 }: {
   heading?: boolean;
   source?: 'sectors' | 'calculations';
+  strategies?: PowerValueStrategy[];
+  onSaveValue?: (strategyId: string, draft: PowerStrategyDraft) => void;
+  onCreateStrategy?: (name: string, draft: PowerStrategyDraft) => void;
 }) {
   const calls = useMemo<PowerDynamicCallDef[]>(() => [...POWER_DYNAMIC_CALLS, CALCULATION_CALL], []);
   const [tabId, setTabId] = useState(source === 'calculations' ? 'calculations' : '');
@@ -75,6 +86,12 @@ export default function PowerDynamicCallSearch({
   const [aspectIds, setAspectIds] = useState<string[]>([]);
   const [openHit, setOpenHit] = useState<PowerDynamicHit | null>(null);
   const [query, setQuery] = useState('');
+  const [valueDrafts, setValueDrafts] = useState<Record<string, string>>({});
+  const valueDraftsRef = useRef(valueDrafts);
+  valueDraftsRef.current = valueDrafts;
+  const [pending, setPending] = useState<PowerStrategyDraft | null>(null);
+  const [newName, setNewName] = useState('');
+  const captureValues = onSaveValue != null || onCreateStrategy != null;
   const [dateKey, setDateKey] = useState(todayKey);
   const [openSectorId, setOpenSectorId] = useState<string | null>(null);
   const library = useSyncExternalStore(
@@ -163,6 +180,31 @@ export default function PowerDynamicCallSearch({
     .filter((group) => group.rows.length > 0);
   const inOptionCount = groups.reduce((sum, group) => sum + group.rows.length, 0);
   const hasMarks = groups.some((group) => group.rows.some((row) => row.tickId));
+  const offerValue = (row: InRow, optionId: string, optionLabel: string, text: string) => {
+    if (!captureValues || !call) return;
+    const value = parseStrategyNumber(text);
+    if (value == null) return;
+    setPending({
+      value,
+      sectorId: call.id,
+      sectorName: call.name,
+      optionId,
+      optionLabel,
+      inOptionId: row.key,
+      inOptionLabel: row.label,
+    });
+    setNewName('');
+  };
+  const closeOffer = () => setPending(null);
+  const takeOffer = (save: () => void) => {
+    if (!pending) return;
+    save();
+    const key = pending.inOptionId;
+    const next = { ...valueDraftsRef.current, [key]: '' };
+    valueDraftsRef.current = next;
+    setValueDrafts(next);
+    closeOffer();
+  };
 
   return (
     <View>
@@ -337,6 +379,7 @@ export default function PowerDynamicCallSearch({
                     <View style={styles.sectionBar}>
                       <Text style={styles.kindOption}>Option</Text>
                       <Text style={styles.section}>{group.item.label}</Text>
+                      {captureValues ? <View style={styles.valueSpacer} /> : null}
                       {group.rows.some((row) => row.tickId) ? (
                         <View style={styles.marks}>
                           <Text style={styles.markHead}>True</Text>
@@ -348,21 +391,42 @@ export default function PowerDynamicCallSearch({
                       const plainOn = row.plainId != null && aspectIds.includes(row.plainId);
                       const tickOn = row.tickId != null && aspectIds.includes(row.tickId);
                       const wrongOn = row.wrongId != null && aspectIds.includes(row.wrongId);
+                      const valueField = captureValues ? (
+                        <TextInput
+                          value={valueDrafts[row.key] ?? ''}
+                          onChangeText={(text) => {
+                            const next = { ...valueDraftsRef.current, [row.key]: text.replace(/[^\d.,-]/g, '') };
+                            valueDraftsRef.current = next;
+                            setValueDrafts(next);
+                          }}
+                          onBlur={() => offerValue(row, group.item.id, group.item.label, valueDraftsRef.current[row.key] ?? '')}
+                          onSubmitEditing={() => offerValue(row, group.item.id, group.item.label, valueDraftsRef.current[row.key] ?? '')}
+                          keyboardType="numeric"
+                          placeholder="Value"
+                          placeholderTextColor={theme.textFaint}
+                          accessibilityLabel={`Value for ${row.label}`}
+                          style={styles.valueField}
+                        />
+                      ) : null;
                       if (row.plainId) {
                         return (
-                          <Pressable
-                            key={row.key}
-                            onPress={() => setAspectIds((current) => toggleId(current, row.plainId ?? ''))}
-                            style={[styles.inRow, plainOn && styles.inRowOn]}>
-                            <Text style={styles.kindIn}>In-option</Text>
-                            <Text style={[styles.inLabel, plainOn && styles.inLabelOn]}>{row.label}</Text>
-                          </Pressable>
+                          <View key={row.key} style={[styles.inRow, plainOn && styles.inRowOn]}>
+                            <Pressable
+                              onPress={() => setAspectIds((current) => toggleId(current, row.plainId ?? ''))}
+                              style={styles.inName}
+                            >
+                              <Text style={styles.kindIn}>In-option</Text>
+                              <Text style={[styles.inLabel, plainOn && styles.inLabelOn]}>{row.label}</Text>
+                            </Pressable>
+                            {valueField}
+                          </View>
                         );
                       }
                       return (
                         <View key={row.key} style={[styles.inRow, (tickOn || wrongOn) && styles.inRowOn]}>
                           <Text style={styles.kindIn}>In-option</Text>
                           <Text style={[styles.inLabel, (tickOn || wrongOn) && styles.inLabelOn]}>{row.label}</Text>
+                          {valueField}
                           <View style={styles.marks}>
                             <Pressable
                               onPress={() => row.tickId && setAspectIds((current) => toggleId(current, row.tickId ?? ''))}
@@ -467,6 +531,45 @@ export default function PowerDynamicCallSearch({
         </View>
       ) : null}
       {openHit ? <PowerDynamicFixtureModal hit={openHit} onClose={() => setOpenHit(null)} /> : null}
+      <Modal visible={pending != null} transparent animationType="fade" onRequestClose={closeOffer}>
+        <View style={styles.offerModal}>
+          <Pressable style={styles.offerBackdrop} onPress={closeOffer} accessibilityLabel="Close save question" />
+          {pending ? (
+            <View style={styles.offerCard}>
+              <Text style={styles.offerTitle}>Save this on a strategy?</Text>
+              <Text style={styles.offerBody}>
+                {pending.sectorName} · {pending.optionLabel} · {pending.inOptionLabel} · {pending.value}
+              </Text>
+              {strategies.length === 0 ? <Text style={styles.offerEmpty}>No strategy yet. Create one below.</Text> : null}
+              {strategies.map((item) => (
+                <Pressable
+                  key={item.id}
+                  onPress={() => takeOffer(() => onSaveValue?.(item.id, pending))}
+                  style={styles.offerChoice}
+                >
+                  <Text style={styles.offerChoiceText}>{item.name}</Text>
+                </Pressable>
+              ))}
+              <TextInput
+                value={newName}
+                onChangeText={setNewName}
+                placeholder="New strategy name"
+                placeholderTextColor={theme.textFaint}
+                style={styles.offerName}
+              />
+              <Pressable
+                onPress={() => takeOffer(() => onCreateStrategy?.(newName, pending))}
+                style={styles.offerCreate}
+              >
+                <Text style={styles.offerCreateText}>Create strategy</Text>
+              </Pressable>
+              <Pressable onPress={closeOffer} style={styles.offerCancel}>
+                <Text style={styles.offerCancelText}>Not now</Text>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -546,9 +649,62 @@ const styles = StyleSheet.create({
     borderBottomColor: theme.border,
   },
   inRowOn: { backgroundColor: 'rgba(5, 150, 105, 0.08)' },
-  inLabel: { flex: 1, fontFamily: fonts.bodyMedium, fontSize: 13, lineHeight: 18, color: theme.textPrimary },
+  inName: { flex: 1, flexShrink: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  inLabel: { flex: 1, flexShrink: 1, minWidth: 0, fontFamily: fonts.bodyMedium, fontSize: 13, lineHeight: 18, color: theme.textPrimary },
+  valueSpacer: { width: 72, flexShrink: 0 },
+  valueField: {
+    width: 72,
+    flexShrink: 0,
+    borderWidth: layout.borderWidth,
+    borderColor: theme.border,
+    borderRadius: layout.borderRadius,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    fontFamily: fonts.body,
+    fontSize: 13,
+    color: theme.textPrimary,
+    backgroundColor: theme.bg,
+  },
+  offerModal: { flex: 1, justifyContent: 'center', padding: spacing.md },
+  offerBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
+  offerCard: {
+    borderRadius: layout.borderRadius,
+    backgroundColor: theme.surface,
+    padding: spacing.md,
+    gap: spacing.sm,
+  },
+  offerTitle: { fontFamily: fonts.bodySemiBold, fontSize: 16, color: theme.textPrimary },
+  offerBody: { fontFamily: fonts.body, fontSize: 13, lineHeight: 18, color: theme.textPrimary },
+  offerEmpty: { fontFamily: fonts.body, fontSize: 12, color: theme.textMuted },
+  offerChoice: {
+    borderWidth: layout.borderWidth,
+    borderColor: theme.border,
+    borderRadius: layout.borderRadius,
+    paddingVertical: 8,
+    paddingHorizontal: spacing.sm,
+  },
+  offerChoiceText: { fontFamily: fonts.bodyMedium, fontSize: 14, color: theme.textPrimary },
+  offerName: {
+    borderWidth: layout.borderWidth,
+    borderColor: theme.border,
+    borderRadius: layout.borderRadius,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 8,
+    fontFamily: fonts.body,
+    fontSize: 14,
+    color: theme.textPrimary,
+  },
+  offerCreate: {
+    borderRadius: layout.borderRadius,
+    backgroundColor: theme.accentGreen,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  offerCreateText: { fontFamily: fonts.bodySemiBold, fontSize: 14, color: '#FFFFFF' },
+  offerCancel: { alignItems: 'center', paddingVertical: 6 },
+  offerCancelText: { fontFamily: fonts.bodyMedium, fontSize: 13, color: theme.textMuted },
   inLabelOn: { fontFamily: fonts.bodySemiBold, color: theme.accentGreen },
-  marks: { width: 92, flexDirection: 'row', justifyContent: 'flex-end', gap: 6 },
+  marks: { width: 92, flexShrink: 0, flexDirection: 'row', justifyContent: 'flex-end', gap: 6 },
   markHead: { width: 40, textAlign: 'center', fontFamily: fonts.bodyMedium, fontSize: 10, color: theme.textMuted },
   mark: {
     width: 40,
