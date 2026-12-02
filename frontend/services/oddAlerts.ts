@@ -103,6 +103,7 @@ export type RawFixture = {
   unix: number;
   has_odds: boolean;
   odds?: unknown;
+  probability?: Probability;
   is_friendly: boolean;
   is_cup: boolean;
   date: string;
@@ -199,6 +200,14 @@ export type RawFixtureDetail = RawFixture & {
 export type ApiEnvelope<T> = {
   info: Record<string, unknown>;
   data: T[];
+};
+
+export type UpcomingFixtureScan = {
+  fixtures: RawFixture[];
+  pagesFetched: number;
+  totalPages: number | null;
+  truncated: boolean;
+  fetchedAt: string;
 };
 
 export type {
@@ -595,7 +604,34 @@ export async function fetchAllUpcomingFixtures(
   } = {},
   signal?: AbortSignal,
 ): Promise<RawFixture[]> {
+  return (await fetchUpcomingFixtureScan(opts, signal)).fixtures;
+}
+
+/**
+ * Paginate the upcoming feed while reporting whether its page safety cap
+ * omitted fixtures. Callers that need to claim complete coverage can surface
+ * `truncated` rather than treating a capped scan as exhaustive.
+ */
+export async function fetchUpcomingFixtureScan(
+  opts: {
+    days?: number;
+    competitions?: string;
+    from?: number;
+    to?: number;
+    include?: string;
+    bookmakers?: string;
+    markets?: string;
+    oddsType?: 'opening' | 'closing' | 'peak';
+    perPage?: number;
+    maxPages?: number;
+  } = {},
+  signal?: AbortSignal,
+): Promise<UpcomingFixtureScan> {
   const maxPages = opts.maxPages ?? 10;
+  if (!Number.isSafeInteger(maxPages) || maxPages < 1) {
+    throw new RangeError('maxPages must be a positive integer.');
+  }
+  const fetchedAt = new Date().toISOString();
   // Read page 1, learn the page count (the envelope reports `total_pages`), then
   // fetch the rest in parallel batches — sequential paging of this large feed
   // (up to ~40 pages for the whole upcoming window) was far too slow.
@@ -603,24 +639,49 @@ export async function fetchAllUpcomingFixtures(
     { ...opts, page: 1 },
     signal,
   );
-  const all: RawFixture[] = [...first.data];
-  if (!first.info?.next_page_url) return all;
+  const fixtures: RawFixture[] = [...first.data];
+  const reportedValue = Number(first.info?.total_pages ?? 0);
+  const reportedPages = Number.isSafeInteger(reportedValue) && reportedValue > 0
+    ? reportedValue
+    : null;
+  const hasNext = (info: Record<string, unknown>) =>
+    typeof info.next_page_url === 'string' && info.next_page_url.length > 0;
+  const mayHaveMore = hasNext(first.info) || (reportedPages != null && reportedPages > 1);
+  if (!mayHaveMore) {
+    return { fixtures, pagesFetched: 1, totalPages: reportedPages, truncated: false, fetchedAt };
+  }
 
-  const reported = Number(first.info?.total_pages ?? 0) || 0;
-  const lastPage = Math.min(reported > 0 ? reported : maxPages, maxPages);
-  if (lastPage <= 1) return all;
+  const lastPage = Math.min(reportedPages ?? maxPages, maxPages);
+  if (lastPage <= 1) {
+    return {
+      fixtures,
+      pagesFetched: 1,
+      totalPages: reportedPages,
+      truncated: hasNext(first.info) || (reportedPages != null && reportedPages > maxPages),
+      fetchedAt,
+    };
+  }
 
   const pages = Array.from({ length: lastPage - 1 }, (_, i) => i + 2);
   const BATCH = 6; // bound concurrency to respect the API's rate limit.
+  let finalInfo = first.info;
   for (let i = 0; i < pages.length; i += BATCH) {
     const envs = await Promise.all(
       pages.slice(i, i + BATCH).map((page) =>
         fetchUpcomingFixtures({ ...opts, page }, signal),
       ),
     );
-    for (const env of envs) all.push(...env.data);
+    for (const env of envs) fixtures.push(...env.data);
+    finalInfo = envs[envs.length - 1]?.info ?? finalInfo;
   }
-  return all;
+  return {
+    fixtures,
+    pagesFetched: lastPage,
+    totalPages: reportedPages,
+    truncated: (reportedPages != null && reportedPages > maxPages)
+      || (lastPage === maxPages && hasNext(finalInfo)),
+    fetchedAt,
+  };
 }
 
 /** Bookmakers exposed by the account's OddAlerts plan. */

@@ -7,7 +7,6 @@ import AnalyticsNav from '@/components/analytics/AnalyticsNav';
 import BetwayOddsPanel from '@/components/analytics/BetwayOddsPanel';
 import BetSlipPanel from '@/components/analytics/BetSlipPanel';
 import HollywoodOddsPanel from '@/components/analytics/HollywoodOddsPanel';
-import OddsFusionPanel from '@/components/analytics/OddsFusionPanel';
 import HollywoodFusionBrowser from '@/components/analytics/HollywoodFusionBrowser';
 import OverviewPanel from '@/components/analytics/OverviewPanel';
 import ApiDashboardPanel from '@/components/analytics/ApiDashboardPanel';
@@ -34,7 +33,7 @@ import type { AnalyticsTab } from '@/types/analytics';
 import { fonts, spacing, theme } from '@/styles/theme';
 
 function focusForTab(tab: AnalyticsTab): PredictFocus {
-  if (tab === 'footy' || tab === 'odds') return 'goals';
+  if (tab === 'footy') return 'goals';
   if (tab === 'tables' || tab === 'additional' || tab === 'streams' || tab === 'strategies' || tab === 'hollywood' || tab === 'betway') return 'result';
   return 'all';
 }
@@ -76,7 +75,7 @@ function PanelForTab({
     case 'unity':
       return <UnityFinderPanel />;
     case 'skeleton':
-      return <StrategyBuilderPanel selectedLegs={slip.legs} onToggleLeg={slip.toggleLeg} />;
+      return <StrategyBuilderPanel live={live} selectedLegs={slip.legs} onToggleLeg={slip.toggleLeg} />;
     case 'tables':
       return <StatsTablesPanel showCatalogue={showTableCatalogue} />;
     case 'additional':
@@ -91,8 +90,6 @@ function PanelForTab({
       return <StreamsPanel />;
     case 'strategies':
       return <StrategiesPanel live={live} onAddLeg={slip.addLeg} />;
-    case 'odds':
-      return <OddsFusionPanel live={live} onAddLeg={slip.toggleLeg} selectedLegs={slip.legs} />;
     case 'hollywood':
       return <HollywoodOddsPanel onAddLeg={slip.toggleLeg} selectedLegs={slip.legs} />;
     case 'betway':
@@ -109,8 +106,8 @@ export default function AnalyticsHub({ onBack: _onBack }: AnalyticsHubProps) {
   const [showUpcoming, setShowUpcoming] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
   const panelY = useRef(0);
-  const needsPopularOdds = activeTab === 'strategies' || activeTab === 'odds';
-  const live = useHollywoodPopularOdds(needsPopularOdds);
+  const needsPopularOdds = activeTab === 'strategies';
+  const live = useHollywoodPopularOdds(needsPopularOdds || activeTab === 'skeleton');
   const slip = useAnalyticsBetSlip();
 
   return (

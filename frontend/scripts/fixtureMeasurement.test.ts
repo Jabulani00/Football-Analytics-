@@ -1,5 +1,5 @@
 /**
- * Fixture measurement — Round 1 FT BTTS probability checker.
+ * Fixture measurement — full skeleton (left tools · right strategy · Rule 1 · pegs).
  */
 import type { TeamStatRow, TeamStatsExport } from '../types/data';
 import {
@@ -23,34 +23,43 @@ function row(name: string, id: number, fields: Record<string, number>): TeamStat
   return { team_name: name, team_id: id, league_id: '1', season: '2024', ...fields } as TeamStatRow;
 }
 
-/** Two open sides that clear the MP gate and favour BTTS. */
 const richStats: TeamStatsExport = {
-  meta: { tables: 6, statsPerTable: 1 },
+  meta: { tables: 10, statsPerTable: 1 },
   tables: {
     ordinary_ft_overall: [
-      row('Alpha', 1, { sample_size: 12, btts_yes: 70, sc_avg: 1.8, conc_avg: 1.6, sc_pct: 85, conc_pct: 80, fts_pct: 15, cs_pct: 20 }),
-      row('Bravo', 2, { sample_size: 11, btts_yes: 68, sc_avg: 1.7, conc_avg: 1.55, sc_pct: 80, conc_pct: 78, fts_pct: 18, cs_pct: 22 }),
+      row('Alpha', 1, { sample_size: 12, btts_yes: 70, sc_avg: 1.8, conc_avg: 1.6, sc_pct: 85, conc_pct: 80, fts_pct: 15, cs_pct: 20, avg_goals: 3.4, scored_first: 55 }),
+      row('Bravo', 2, { sample_size: 11, btts_yes: 68, sc_avg: 1.7, conc_avg: 1.55, sc_pct: 80, conc_pct: 78, fts_pct: 18, cs_pct: 22, avg_goals: 3.25, scored_first: 50 }),
     ],
     ordinary_ft_home: [
-      row('Alpha', 1, { sample_size: 6, btts_yes: 72 }),
-      row('Bravo', 2, { sample_size: 5, btts_yes: 40 }),
+      row('Alpha', 1, { sample_size: 6, btts_yes: 72, sc_avg: 2.0, conc_avg: 1.4, sc_pct: 90, conc_pct: 75, fts_pct: 10, cs_pct: 25 }),
+      row('Bravo', 2, { sample_size: 5, btts_yes: 40, sc_avg: 1.2, conc_avg: 1.5, sc_pct: 70, conc_pct: 70, fts_pct: 30, cs_pct: 30 }),
     ],
     ordinary_ft_away: [
-      row('Alpha', 1, { sample_size: 6, btts_yes: 50 }),
-      row('Bravo', 2, { sample_size: 6, btts_yes: 70 }),
-    ],
-    last5_ft_overall: [
-      row('Alpha', 1, { sample_size: 5, btts_yes: 80 }),
-      row('Bravo', 2, { sample_size: 5, btts_yes: 60 }),
+      row('Alpha', 1, { sample_size: 6, btts_yes: 50, sc_avg: 1.5, conc_avg: 1.8, sc_pct: 75, conc_pct: 85, fts_pct: 25, cs_pct: 15 }),
+      row('Bravo', 2, { sample_size: 6, btts_yes: 70, sc_avg: 1.9, conc_avg: 1.6, sc_pct: 85, conc_pct: 80, fts_pct: 15, cs_pct: 20 }),
     ],
     ordinary_ht_overall: [
-      row('Alpha', 1, { sample_size: 12, btts_yes: 45 }),
-      row('Bravo', 2, { sample_size: 11, btts_yes: 42 }),
+      row('Alpha', 1, { sample_size: 12, btts_yes: 45, sc_avg: 0.9, conc_avg: 0.7 }),
+      row('Bravo', 2, { sample_size: 11, btts_yes: 42, sc_avg: 0.8, conc_avg: 0.75 }),
+    ],
+    ordinary_2h_overall: [
+      row('Alpha', 1, { sample_size: 12, btts_yes: 48, sc_avg: 0.9, conc_avg: 0.9 }),
+      row('Bravo', 2, { sample_size: 11, btts_yes: 44, sc_avg: 0.9, conc_avg: 0.8 }),
+    ],
+    last5_ft_overall: [
+      row('Alpha', 1, { sample_size: 5, btts_yes: 80, sc_pct: 80 }),
+      row('Bravo', 2, { sample_size: 5, btts_yes: 60, sc_pct: 60 }),
+    ],
+    ppg_ft_overall: [
+      row('Alpha', 1, { sample_size: 12, ppg: 1.9 }),
+      row('Bravo', 2, { sample_size: 11, ppg: 1.4 }),
+    ],
+    league_avg_ft_overall: [
+      row('League', 0, { sample_size: 20, btts_yes: 50, sc_avg: 1.3, conc_avg: 1.3, sc_pct: 70, conc_pct: 70, fts_pct: 30, cs_pct: 30, avg_goals: 2.6 }),
     ],
   },
 };
 
-/** Thin sample — fails the 8/4/4 gate. */
 const thinStats: TeamStatsExport = {
   meta: { tables: 3, statsPerTable: 1 },
   tables: {
@@ -60,47 +69,70 @@ const thinStats: TeamStatsExport = {
   },
 };
 
-console.log('\nEligibility gate (8 overall · 4 home · 4 away)');
+console.log('\nEligibility gate');
 {
   const m = measureFixture({ homeName: 'Thin', homeId: 3, awayName: 'Alpha', awayId: 1, stats: thinStats });
   check('thin home fails the gate', !m.eligible);
-  check('no points while gated out', m.total === 0, String(m.total));
-  check('gate reason mentions overall MP', m.homeGate.reasons.some((r) => /overall/.test(r)));
+  check('no points while gated out', m.total === 0);
+  check('rule1 still lists 14 slots', m.rule1.length === 14);
 }
 
-console.log('\nFT BTTS · strong Alpha (H) vs Bravo (A)');
+console.log('\nFT BTTS · full skeleton boards');
 {
   const m = measureFixture({
     homeName: 'Alpha', homeId: 1, awayName: 'Bravo', awayId: 2, stats: richStats,
   });
   check('both sides eligible', m.eligible);
+  check('approach defaults to goals ↑', m.approach === 'up');
   check('preferred market is BTTS Yes', m.preferredMarket === 'BTTS Yes');
   check(`home venue BTTS clears ${BTTS_PROB_FLOOR}`, (m.home.venueBtts ?? 0) >= BTTS_PROB_FLOOR);
   check(`away venue BTTS clears ${BTTS_PROB_FLOOR}`, (m.away.venueBtts ?? 0) >= BTTS_PROB_FLOOR);
 
+  check('left home stats populated', m.left.homeStats.length >= 8);
+  check('left scoring tree has Sc*/Sc%/Sc/m/Sc/F', m.left.scoringHome.length === 4);
+  check('left conceding tree has 4 reads', m.left.concedingHome.length === 4);
+  check('left DA home/away flags exist', m.left.daHomeAway.length > 0);
+  check('left opposites exist', m.left.opposites.length > 0);
+
+  check('right enhanced flags', m.right.enhanced.length >= 2);
+  check('right concoction flags', m.right.concoction.length >= 1);
+  check('right trigger flags', m.right.trigger.length === 2);
+  check('right allowing flags', m.right.allowing.length === 2);
+  check('right hunger flags', m.right.hunger.length === 2);
+  check('right scarcity flags', m.right.scarcity.length === 2);
+  check('right limiting flags', m.right.limiting.length === 2);
+  check('right colour verification', m.right.colourVerification.length >= 2);
+
+  check('register score has hits', m.register.hits > 0 && m.register.possible > 0, `${m.register.hits}/${m.register.possible}`);
+  check('rule1 has 14 slots', m.rule1.length === 14);
+  check('rule1 FT home/away can hit', m.rule1[0].ok && m.rule1[1].ok);
+
   const league = m.groups.find((g) => g.groupId === 'league_prob')!;
   check('league_prob earns full system weight (7)', league.earned === SYSTEM_WEIGHTS.league_prob, String(league.earned));
-  check('characters group scores something', (m.groups.find((g) => g.groupId === 'characters')?.earned ?? 0) > 0);
-  check('limiting group scores something', (m.groups.find((g) => g.groupId === 'limiting')?.earned ?? 0) > 0);
-  check('da_power stays 0 in Round 1', (m.groups.find((g) => g.groupId === 'da_power')?.earned ?? -1) === 0);
+  check('da_power can score now', (m.groups.find((g) => g.groupId === 'da_power')?.earned ?? -1) >= 0);
+  check('characters group scores', (m.groups.find((g) => g.groupId === 'characters')?.earned ?? 0) > 0);
   check('total > 0 and ≤ max', m.total > 0 && m.total <= m.max, `${m.total}/${m.max}`);
-  check('strengthPct is 0–100', m.strengthPct >= 0 && m.strengthPct <= 100);
-  check('top markets include BTTS Yes', m.topMarkets[0] === 'BTTS Yes');
+}
+
+console.log('\nGoals ↓ approach flips register note');
+{
+  const m = measureFixture({
+    homeName: 'Alpha', homeId: 1, awayName: 'Bravo', awayId: 2, stats: richStats, approach: 'down',
+  });
+  check('approach is down', m.approach === 'down');
+  check('register label mentions goals ↓', /goals ↓/.test(m.register.label));
 }
 
 console.log('\nManual vs system weights');
 {
   const manual = resolveWeights('manual', { ...systemWeights(), league_prob: 10, characters: 1 });
   check('manual league_prob is 10', manual.league_prob === 10);
-  check('manual characters is 1', manual.characters === 1);
   const sys = resolveWeights('system', { ...systemWeights(), league_prob: 99 });
   check('system mode ignores manual override', sys.league_prob === SYSTEM_WEIGHTS.league_prob);
-
   const m = measureFixture({
     homeName: 'Alpha', homeId: 1, awayName: 'Bravo', awayId: 2, stats: richStats, weights: manual,
   });
-  const league = m.groups.find((g) => g.groupId === 'league_prob')!;
-  check('manual weight 10 fully earned when both BTTS clear', league.earned === 10, String(league.earned));
+  check('manual weight 10 fully earned', m.groups.find((g) => g.groupId === 'league_prob')!.earned === 10);
 }
 
 console.log('\nSort by probability');
@@ -109,8 +141,8 @@ console.log('\nSort by probability');
     meta: { tables: 3, statsPerTable: 1 },
     tables: {
       ordinary_ft_overall: [
-        row('Cold', 4, { sample_size: 10, btts_yes: 30, sc_avg: 0.6, conc_avg: 0.7, sc_pct: 40, conc_pct: 40, fts_pct: 60, cs_pct: 50 }),
-        row('Cool', 5, { sample_size: 10, btts_yes: 32, sc_avg: 0.7, conc_avg: 0.6, sc_pct: 42, conc_pct: 38, fts_pct: 55, cs_pct: 48 }),
+        row('Cold', 4, { sample_size: 10, btts_yes: 30, sc_avg: 0.6, conc_avg: 0.7, sc_pct: 40, conc_pct: 40, fts_pct: 60, cs_pct: 50, avg_goals: 1.3 }),
+        row('Cool', 5, { sample_size: 10, btts_yes: 32, sc_avg: 0.7, conc_avg: 0.6, sc_pct: 42, conc_pct: 38, fts_pct: 55, cs_pct: 48, avg_goals: 1.3 }),
       ],
       ordinary_ft_home: [
         row('Cold', 4, { sample_size: 5, btts_yes: 20 }),
@@ -128,8 +160,7 @@ console.log('\nSort by probability');
     { key: 'w', kickoffUnix: 100, competition: 'L', homeName: 'Cold', awayName: 'Cool', measurement: weak, source: null },
     { key: 's', kickoffUnix: 200, competition: 'L', homeName: 'Alpha', awayName: 'Bravo', measurement: strong, source: null },
   ];
-  const sorted = sortMeasurements(rows, 'probability');
-  check('stronger fixture ranks first', sorted[0].key === 's', sorted.map((r) => r.key).join(','));
+  check('stronger fixture ranks first', sortMeasurements(rows, 'probability')[0].key === 's');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

@@ -3,7 +3,7 @@ import type { BetSlipLeg } from '@/types/analytics';
 export type Price = { name: string; odds: number | null; open: boolean; betSlipLeg?: BetSlipLeg };
 export type BookMarket = { id: string; name: string; line?: number | null; selections: Price[] };
 export type BookFixture = {
-  id: string; bookmaker: 'Hollywoodbets' | 'Betway'; name: string; country: string;
+  id: string; bookmaker: string; name: string; country: string;
   competition: string; kickoff: string; observedAt: string | null;
   home: Price; draw: Price; away: Price; markets: BookMarket[];
 };
@@ -189,4 +189,17 @@ export function filterBookFixtures(
     });
   }
   return selected.map(({ fixture }) => fixture);
+}
+
+/** Three-way result markets only; three selections alone do not establish opposition. */
+export function isThreeWayMarket(market: BookMarket): boolean {
+  const name = market.name.trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
+  const key = market.id.trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
+  const fullTimeResult = /\b(?:ft|full time|fulltime|match|1x2|win draw win)\b/.test(`${key} ${name}`)
+    && /\b(?:result|1x2|win draw win)\b/.test(`${key} ${name}`)
+    && !/\b(?:half time|first half|second half|1st half|2nd half)\b/.test(`${key} ${name}`);
+  return market.selections.length === 3
+    && (/^(?:full time(?: result)?|half time(?: result)?|match result|1x2|win draw win|(?:1st|2nd|first|second) half(?: result)?|handicap(?:\s*[+-]?\d+(?:\.\d+)?)?)$/.test(name)
+      || fullTimeResult)
+    && market.selections.some(s => /^(?:draw|x)(?:\s*\([+-]?\d+(?:\.\d+)?\))?$/i.test(s.name.trim()));
 }

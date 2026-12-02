@@ -1,5 +1,7 @@
-import StrategyOddsFusionPanel from '@/components/analytics/StrategyOddsFusionPanel';
-import type { StrategyOddsTeam } from '@/services/strategyOddsFusion';
+import HollywoodFusionBrowser from '@/components/analytics/HollywoodFusionBrowser';
+import OddsFusionPanel from '@/components/analytics/OddsFusionPanel';
+import OddsPageOne from '@/components/analytics/OddsPageOne';
+import type { HollywoodPopularOddsState } from '@/hooks/useHollywoodPopularOdds';
 import type { BetSlipLeg } from '@/types/analytics';
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
@@ -16,7 +18,18 @@ import PageControls, { PAGE_SIZE } from '@/components/shared/PageControls';
 import { useLiveCompetitionFeed, type LiveCompetition } from '@/hooks/useLiveCompetitions';
 import { useLiveFixtures } from '@/hooks/useLiveFixtures';
 import { useSavedBuilderStrategies } from '@/hooks/useSavedBuilderStrategies';
-import { detectKind, fetchAllCompetitions, fetchAllFixturesBetween, fetchSeasonStandings, seasonWindowUnix, type Fixture, type RawFixture } from '@/services/oddAlerts';
+import {
+  detectKind,
+  fetchAllCompetitions,
+  fetchAllFixturesBetween,
+  fetchBookmakers,
+  fetchOddsMarkets,
+  fetchSeasonStandings,
+  seasonWindowUnix,
+  type Fixture,
+  type RawFixture,
+} from '@/services/oddAlerts';
+import { oddsPageOneBookmakerSlugs, oddsPageOneMarketFilters } from '@/services/oddsPageOne';
 import { TARGET_MARKETS, backtestTeam, targetMarket, type BacktestResult, type BacktestScope, type TargetMarket } from '@/utils/strategyBacktest';
 import { clientStaleTime } from '@/services/oddAlertsCachePolicy';
 import { buildLeagueStatsLive } from '@/services/statsBuilder';
@@ -50,6 +63,7 @@ import {
 import { fonts, layout, spacing, theme } from '@/styles/theme';
 
 type CallMode = 'peg' | 'single' | 'combo' | 'power' | 'measure';
+type OddsPage = 'page1' | 'page2';
 
 const ALL = 'all';
 let CONDITION_SEQ = 0;
@@ -234,22 +248,52 @@ function PowerDynamicsInBuilder({
   );
 }
 
-export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }: {
+export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, live }: {
+  live: HollywoodPopularOddsState;
   selectedLegs?: readonly BetSlipLeg[];
-  onToggleLeg?: (leg: BetSlipLeg) => void;
-} = {}) {
-  const [showOddsFusion, setShowOddsFusion] = useState(false);
-  const [singleOddsResults, setSingleOddsResults] = useState<{
-    mode: 'stat' | 'results'; teams: StrategyOddsTeam[];
-  } | null>(null);
-  const onSingleOddsResults = useCallback((mode: 'stat' | 'results', teams: StrategyOddsTeam[]) => {
-    setSingleOddsResults({ mode, teams });
-  }, []);
+  onToggleLeg: (leg: BetSlipLeg) => void;
+}) {
+  const [oddsPage, setOddsPage] = useState<OddsPage | null>(null);
+  const [pageOneBookmakerId, setPageOneBookmakerId] = useState<number | null>(null);
   const { width } = useWindowDimensions();
   const narrow = width < 720;
   const wide = width >= 1024;
 
-  const feed = useLiveCompetitionFeed(3);
+  const pageOneBookmakers = useQuery({
+    queryKey: ['odds-page-one', 'bookmakers'],
+    queryFn: ({ signal }) => fetchBookmakers(signal),
+    enabled: oddsPage === 'page1',
+    staleTime: 10 * 60_000,
+  });
+  const pageOneMarketCatalog = useQuery({
+    queryKey: ['odds-page-one', 'markets'],
+    queryFn: ({ signal }) => fetchOddsMarkets(signal),
+    enabled: oddsPage === 'page1',
+    staleTime: 10 * 60_000,
+  });
+  const selectedPageOneBookmaker =
+    pageOneBookmakers.data?.find((bookmaker) => bookmaker.id === pageOneBookmakerId)
+    ?? pageOneBookmakers.data?.[0]
+    ?? null;
+  const pageOneMarketIds = useMemo(
+    () => oddsPageOneMarketFilters(pageOneMarketCatalog.data ?? []),
+    [pageOneMarketCatalog.data],
+  );
+  const pageOneFeedReady = oddsPage === 'page1'
+    && selectedPageOneBookmaker != null
+    && selectedPageOneBookmaker.slug.trim().length > 0
+    && pageOneMarketCatalog.data != null
+    && pageOneMarketIds.length > 0;
+  const feed = useLiveCompetitionFeed(3, {
+    enabled: oddsPage !== 'page1' || pageOneFeedReady,
+    odds: pageOneFeedReady && selectedPageOneBookmaker
+      ? {
+          bookmakerSlug: oddsPageOneBookmakerSlugs(pageOneBookmakers.data ?? []),
+          markets: pageOneMarketIds,
+          oddsType: 'closing',
+        }
+      : undefined,
+  });
   // The catalogue (shared with the API Monitor, so no extra fetch) tells us which
   // leagues have a season in progress, beyond those with fixtures in the next few days.
   const catalogue = useQuery({
@@ -335,8 +379,11 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
   // reads the league exports, the last-results explorer reads season fixtures.
   const singleNeedsExport = callMode === 'single' && singleMode === 'stat';
   const singleNeedsFixtures = callMode === 'single' && singleMode === 'results';
-  // Measure mode scores upcoming fixtures from league exports (capped leagues).
+  // Measure mode scores upcoming fixtures from league exports for a small capped
+  // set of leagues. Season fixtures are skipped here — they OOM the tab when
+  // rebuilt for every league; last-game/hunger use last5 tables instead.
   const measureNeedsExport = callMode === 'measure';
+  const measureNeedsFixtures = false;
   // A child strategy also needs the PARENT's data, to compute the parent's teams.
   const parentConfig = childOfId ? saved.find((s) => s.id === childOfId)?.config : undefined;
   const parentNeedsExport = parentConfig ? needsExport(parentConfig.conditions) : false;
@@ -361,8 +408,10 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
 
   // Fixtures mode builds season stats only for the most active ongoing leagues
   // that actually have upcoming fixtures — bounding the API load (Teams-mode
-  // fixtures conditions still cover every league).
+  // fixtures conditions still cover every league). Measure uses a tighter cap
+  // so the probability checker cannot OOM the tab.
   const FIXTURE_LEAGUE_CAP = 24;
+  const MEASURE_LEAGUE_CAP = 8;
   const fixtureCompIds = useMemo(() => {
     const live = new Set(liveLeagues.map((l) => l.id));
     const counts = new Map<number, number>();
@@ -370,14 +419,19 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
       if (!live.has(fx.competition.id) || fx.home.id == null || fx.away.id == null) continue;
       counts.set(fx.competition.id, (counts.get(fx.competition.id) ?? 0) + 1);
     }
-    return new Set([...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, FIXTURE_LEAGUE_CAP).map(([id]) => id));
-  }, [liveLeagues, up.fixtures]);
+    const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+    const cap = measureNeedsExport ? MEASURE_LEAGUE_CAP : FIXTURE_LEAGUE_CAP;
+    return new Set(ranked.slice(0, cap).map(([id]) => id));
+  }, [liveLeagues, up.fixtures, measureNeedsExport]);
   // Bound new season data requests in Fixtures mode. The results can also use
   // cached queries from leagues the Builder has already loaded.
-  const needFixturesFor = (compId: number) => (resultMode === 'teams'
-    ? (teamsNeedFixtures || ((wantBacktest || rfsNeedsFixtures || singleNeedsFixtures || parentNeedsFixtures) && fixtureCompIds.has(compId)))
-    : ((teamsNeedFixtures || rfsNeedsFixtures) && fixtureCompIds.has(compId)));
-  // Measure mode always pulls exports for the capped fixture leagues only.
+  const needFixturesFor = (compId: number) => {
+    if (measureNeedsFixtures) return fixtureCompIds.has(compId);
+    return resultMode === 'teams'
+      ? (teamsNeedFixtures || ((wantBacktest || rfsNeedsFixtures || singleNeedsFixtures || parentNeedsFixtures) && fixtureCompIds.has(compId)))
+      : ((teamsNeedFixtures || rfsNeedsFixtures) && fixtureCompIds.has(compId));
+  };
+  // Measure mode pulls exports only for the measure-capped leagues.
   const needExportFor = (compId: number) => {
     if (measureNeedsExport) return fixtureCompIds.has(compId);
     return resultMode === 'teams' ? wantExport : wantExport && fixtureCompIds.has(compId);
@@ -610,22 +664,6 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
   const fxStart = (fxSafe - 1) * PAGE_SIZE;
   const fxVisible = fxFiltered.slice(fxStart, fxStart + PAGE_SIZE);
 
-  const fixtureReviewExclusions = useMemo(() => {
-    const exclusions = new Map<number, string>();
-    if (!showOddsFusion || callMode === 'single' || resultMode !== 'fixtures') return exclusions;
-    for (const { fx, homeEvals, awayEvals } of fxFiltered) {
-      if (!fixtureCompIds.has(fx.competition.id)) {
-        exclusions.set(fx.id, 'Outside the current league scan');
-      } else if (childOfId && (
-        (homeEvals.length > 0 && !inParent(fx.competition.name, fx.home.id, fx.home.name))
-        || (awayEvals.length > 0 && !inParent(fx.competition.name, fx.away.id, fx.away.name))
-      )) {
-        exclusions.set(fx.id, 'Qualifying team outside the parent strategy');
-      }
-    }
-    return exclusions;
-  }, [showOddsFusion, callMode, resultMode, fxFiltered, fixtureCompIds, childOfId, inParent]);
-
   const leagueOptions = useMemo(() => {
     const names = resultMode === 'fixtures' ? fixtureRows.map((r) => r.fx.competition.name) : results.map((r) => r.competition);
     return [{ value: ALL, label: 'All leagues' }, ...[...new Set(names)].sort().map((c) => ({ value: c, label: c }))];
@@ -761,25 +799,37 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
   return (
     <View style={[styles.layout, wide && styles.layoutRow]}>
       <HelpModal visible={showHelp} onClose={closeHelp} />
-      {showOddsFusion ? <StrategyOddsFusionPanel
-        mode={callMode === 'single' ? 'teams' : resultMode}
-        strategyName={saved.find((item) => item.id === activeId)?.name}
-        teams={callMode === 'single'
-          ? (singleOddsResults?.mode === singleMode ? singleOddsResults.teams : [])
-            .filter((row) => inParent(row.competition, row.teamId, row.name))
-          : filtered.map((row) => ({ name: row.team, teamId: row.teamId, competition: row.competition }))}
-        fixtures={callMode !== 'single' && resultMode === 'fixtures' ? fxFiltered.map(({ fx }) => fx) : up.fixtures}
-        fixtureReviewExclusions={fixtureReviewExclusions}
-        scopeIssue={callMode === 'power'
-          ? 'Open a Peg, Single, or Combo result to compare its teams and fixtures.'
-          : childOfId && (!parentStrategy || parentStrategy.config.parentId)
-            ? 'The parent scope of this strategy could not be verified.'
-            : up.error ? 'The upcoming fixture feed is unavailable.' : undefined}
-        loading={loading || up.loading || (callMode === 'single' && singleOddsResults?.mode !== singleMode)}
-        selectedLegs={selectedLegs}
-        onToggleLeg={onToggleLeg}
-        onClose={() => setShowOddsFusion(false)}
-      /> : null}
+      {oddsPage ? <Modal visible animationType="slide" onRequestClose={() => setOddsPage(null)}>
+        <View style={styles.oddsPageModal}>
+          <ScrollView contentContainerStyle={styles.oddsPageContent} keyboardShouldPersistTaps="handled">
+            <View style={styles.oddsPageHeader}>
+              <Text style={styles.title}>Strategy Builder · Odds Fusion Page {oddsPage === 'page1' ? '1' : '2'}</Text>
+              <Pressable accessibilityRole="button" onPress={() => setOddsPage(null)} style={styles.oddsBack}>
+                <Text style={styles.oddsBackText}>Back to Strategy Builder</Text>
+              </Pressable>
+            </View>
+            {oddsPage === 'page2' ? <HollywoodFusionBrowser live={live} /> : null}
+            {oddsPage === 'page1'
+              ? <OddsPageOne
+                  feed={feed}
+                  feedReady={pageOneFeedReady}
+                  bookmaker={selectedPageOneBookmaker}
+                  bookmakers={pageOneBookmakers.data ?? []}
+                  marketCatalog={pageOneMarketCatalog.data ?? []}
+                  bookmakerLoading={pageOneBookmakers.isPending}
+                  marketsLoading={pageOneMarketCatalog.isPending}
+                  bookmakerError={pageOneBookmakers.error instanceof Error
+                    ? pageOneBookmakers.error.message
+                    : pageOneBookmakers.error ? String(pageOneBookmakers.error) : null}
+                  marketsError={pageOneMarketCatalog.error instanceof Error
+                    ? pageOneMarketCatalog.error.message
+                    : pageOneMarketCatalog.error ? String(pageOneMarketCatalog.error) : null}
+                  onSelectBookmaker={setPageOneBookmakerId}
+                />
+              : <OddsFusionPanel live={live} onAddLeg={onToggleLeg} selectedLegs={selectedLegs} />}
+          </ScrollView>
+        </View>
+      </Modal> : null}
       {!wide ? aside : null}
       <View style={styles.main}>
       <View style={styles.header}>
@@ -825,8 +875,15 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
         <Pressable accessibilityRole="button" accessibilityState={{ selected: callMode === 'measure' }} onPress={() => switchCall('measure')} style={[styles.callBtn, callMode === 'measure' && styles.callBtnOn]}>
           <Text style={[styles.callBtnText, callMode === 'measure' && styles.callBtnTextOn]}>Measure · probability</Text>
         </Pressable>
-        <Pressable accessibilityRole="button" onPress={() => setShowOddsFusion(true)} style={styles.callBtn}>
-          <Text style={styles.callBtnText}>Odds Fusion</Text>
+      </View>
+      <View style={styles.callRow}>
+        <Pressable accessibilityRole="button" accessibilityState={{ selected: oddsPage === 'page1' }}
+          onPress={() => setOddsPage('page1')} style={[styles.callBtn, oddsPage === 'page1' && styles.callBtnOn]}>
+          <Text style={[styles.callBtnText, oddsPage === 'page1' && styles.callBtnTextOn]}>Odds Fusion · Page 1</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" accessibilityState={{ selected: oddsPage === 'page2' }}
+          onPress={() => setOddsPage('page2')} style={[styles.callBtn, oddsPage === 'page2' && styles.callBtnOn]}>
+          <Text style={[styles.callBtnText, oddsPage === 'page2' && styles.callBtnTextOn]}>Odds Fusion · Page 2</Text>
         </Pressable>
       </View>
       <Text style={styles.callHint}>
@@ -991,7 +1048,7 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
           </View>
           {singleMode === 'stat' ? (
             <>
-              <SingleStatLeaderboard key={singleKey} narrow={narrow} bundles={bundles} upcoming={upcoming} loading={loading} initial={initialSingle} onConfig={onSingleConfig} onOddsResults={onSingleOddsResults} inParent={inParent} charLookup={charLookup} />
+              <SingleStatLeaderboard key={singleKey} narrow={narrow} bundles={bundles} upcoming={upcoming} loading={loading} initial={initialSingle} onConfig={onSingleConfig} inParent={inParent} charLookup={charLookup} />
               <SingleSaveBar
                 saving={saving}
                 draftName={draftName}
@@ -1006,7 +1063,7 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg }:
               />
             </>
           ) : (
-            <LastResultsExplorer narrow={narrow} bundles={bundles} upcoming={upcoming} loading={loading} charLookup={charLookup} onOddsResults={onSingleOddsResults} />
+            <LastResultsExplorer narrow={narrow} bundles={bundles} upcoming={upcoming} loading={loading} charLookup={charLookup} />
           )}
         </>
       ) : null}
@@ -1841,7 +1898,7 @@ function EvalRow({ ev, breakdown, rfs, recentForm }: { ev: TeamEval; breakdown?:
  * each shows its recent games and its next fixture. Reuses the season fixtures
  * already loaded for the Rule engine.
  */
-function LastResultsExplorer({ narrow, bundles, upcoming, loading, charLookup, onOddsResults }: { narrow: boolean; bundles: LeagueBundle[]; upcoming: UpcomingLite[]; loading: boolean; onOddsResults?: (mode: 'stat' | 'results', teams: StrategyOddsTeam[]) => void; charLookup?: (competition: string, team: string) => TeamCharacterRead | null }) {
+function LastResultsExplorer({ narrow, bundles, upcoming, loading, charLookup }: { narrow: boolean; bundles: LeagueBundle[]; upcoming: UpcomingLite[]; loading: boolean; charLookup?: (competition: string, team: string) => TeamCharacterRead | null }) {
   const [typeKey, setTypeKey] = useState('btts');
   const [windowN, setWindowN] = useState(5);
   const [league, setLeague] = useState(ALL);
@@ -1872,10 +1929,6 @@ function LastResultsExplorer({ narrow, bundles, upcoming, loading, charLookup, o
     out.sort((a, c) => c.rate - a.rate || c.hits - a.hits || a.team.localeCompare(c.team));
     return out;
   }, [bundles, league, windowN, def, query, upcoming]);
-
-  useEffect(() => {
-    onOddsResults?.('results', rows.map((row) => ({ name: row.team, teamId: row.teamId, competition: row.competition })));
-  }, [onOddsResults, rows]);
 
   return (
     <View style={styles.builderCard}>
@@ -1928,7 +1981,7 @@ function LastResultsExplorer({ narrow, bundles, upcoming, loading, charLookup, o
  * across the loaded leagues, every team ranked highest → lowest by its value.
  * No grades, no thresholds — just the number, with each team's next fixture.
  */
-function SingleStatLeaderboard({ narrow, bundles, upcoming, loading, initial, onConfig, inParent, charLookup, onOddsResults }: { narrow: boolean; bundles: LeagueBundle[]; upcoming: UpcomingLite[]; loading: boolean; initial?: Partial<SingleState>; onConfig?: (s: SingleState) => void; inParent?: (competition: string, teamId: number | null, team: string) => boolean; onOddsResults?: (mode: 'stat' | 'results', teams: StrategyOddsTeam[]) => void; charLookup?: (competition: string, team: string) => TeamCharacterRead | null }) {
+function SingleStatLeaderboard({ narrow, bundles, upcoming, loading, initial, onConfig, inParent, charLookup }: { narrow: boolean; bundles: LeagueBundle[]; upcoming: UpcomingLite[]; loading: boolean; initial?: Partial<SingleState>; onConfig?: (s: SingleState) => void; inParent?: (competition: string, teamId: number | null, team: string) => boolean; charLookup?: (competition: string, team: string) => TeamCharacterRead | null }) {
   const families = useMemo(() => singleStatFamilies(), []);
   const [family, setFamily] = useState(initial?.family ?? families[0]?.value ?? 'ordinary');
   const fam = families.find((f) => f.value === family) ?? families[0];
@@ -1962,10 +2015,6 @@ function SingleStatLeaderboard({ narrow, bundles, upcoming, loading, initial, on
     if (minValue.trim() === '' || !Number.isFinite(n)) return ranked;
     return ranked.filter((r) => (cmp === 'gte' ? r.value >= n : r.value <= n));
   }, [bundles, league, family, methodId, period, window, cmp, minValue, inParent]);
-
-  useEffect(() => {
-    onOddsResults?.('stat', rows.map((row) => ({ name: row.team, teamId: row.teamId, competition: row.competition })));
-  }, [onOddsResults, rows]);
 
   return (
     <View style={styles.builderCard}>
@@ -2456,6 +2505,11 @@ const styles = StyleSheet.create({
   callBtnText: { fontFamily: fonts.bodySemiBold, fontSize: 14, color: theme.textMuted },
   callBtnTextOn: { color: theme.accentPurple },
   callHint: { fontFamily: fonts.body, fontSize: 11, lineHeight: 16, color: theme.textMuted, marginBottom: spacing.sm },
+  oddsPageModal: { flex: 1, backgroundColor: theme.bg },
+  oddsPageContent: { width: '100%', maxWidth: 1440, alignSelf: 'center', paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.md },
+  oddsPageHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  oddsBack: { borderWidth: 1.5, borderColor: theme.border, borderRadius: layout.borderRadius, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, backgroundColor: theme.surface },
+  oddsBackText: { fontFamily: fonts.bodySemiBold, fontSize: 12, color: theme.accentBlue },
   powerWrap: { gap: spacing.sm, marginBottom: spacing.md },
   // Last-game results explorer
   loadingRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: spacing.sm },

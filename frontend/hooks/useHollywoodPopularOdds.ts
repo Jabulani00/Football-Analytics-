@@ -9,6 +9,7 @@ import {
   type MarketRow,
   type ModelProbs,
 } from '@/services/hollywoodFusion';
+import { parseOddAlertsModelProbability } from '@/services/oddsPageOne';
 import { pairFixturesToEvents } from '@/services/hollywoodHunt';
 import {
   BET_TYPE,
@@ -40,7 +41,6 @@ import {
   type CrossBookComparison,
   type NormalizedBookmakerOffer,
 } from '@/services/bookmakerAdapter';
-import { predictionFromApiProbability } from '@/utils/apiRecommendationAdapter';
 import type { StrategyFixtureContext } from '@/services/strategyEngine';
 import { KICKOFF_TOLERANCE_S } from '@/services/hollywoodMatch';
 import {
@@ -59,6 +59,20 @@ import {
 
 type Probs = ModelProbs;
 
+type ModelLookupState =
+  | 'pending'
+  | 'queued'
+  | 'loading'
+  | 'available'
+  | 'no_match'
+  | 'detail_missing'
+  | 'probability_missing'
+  | 'probability_invalid'
+  | 'request_failed'
+  | 'lookup_failed';
+
+export type ModelLookupStatus = { state: ModelLookupState; message: string };
+
 export type HollywoodPopularOddsState = {
   events: HbEvent[];
   observedAt: string | null;
@@ -73,6 +87,7 @@ export type HollywoodPopularOddsState = {
   fixtureCount: number;
   pricedFixtureCount: number;
   modelFixtureCount: number;
+  modelLookupStatuses: Map<number, ModelLookupStatus>;
   strategyFixtureCount: number;
   rows: FusionRow[];
   /** One row per market selection we can price — the value view. */
@@ -105,6 +120,7 @@ const EMPTY: OddsData = {
   fixtureCount: 0,
   pricedFixtureCount: 0,
   modelFixtureCount: 0,
+  modelLookupStatuses: new Map(),
   strategyFixtureCount: 0,
   rows: [],
   marketRows: [],
@@ -125,22 +141,54 @@ const EMPTY: OddsData = {
   error: null,
 };
 
-/**
- * Ceiling on per-fixture detail calls. Model probabilities are only available
- * one fixture at a time (`include=probability`), so this is a hard cap on the
- * request burst rather than a tuning knob — rows beyond it simply render with
- * no model, which the panel shows as "—".
- */
-const MAX_MODEL_LOOKUPS = 12;
 const MAX_STRATEGY_CONTEXTS = 6;
 
 type ModelEvidenceBundle = {
   models: Map<number, Probs>;
+  modelLookupStatuses: Map<number, ModelLookupStatus>;
   strategyContexts: Map<number, StrategyFixtureContext>;
   oddAlertsFixtureByEvent: Map<number, { fixtureId: number; kickoffUnix: number | null }>;
   pinnacleRows: PinnacleOddsRow[];
   pinnacleCapturedAt: string;
 };
+
+type ModelLookupProgress = (
+  models: ReadonlyMap<number, Probs>,
+  statuses: ReadonlyMap<number, ModelLookupStatus>,
+) => void;
+
+function pendingModelLookupStatuses(events: readonly HbEvent[]): Map<number, ModelLookupStatus> {
+  return new Map(events.map((event) => [event.id, {
+    state: 'pending',
+    message: 'Waiting for OddAlerts fixture matching.',
+  }]));
+}
+
+function lookupFailureMessage(error: unknown): string {
+  if (error instanceof Error) {
+    const status = error.message.match(/OddAlerts API (\d{3})/i)?.[1];
+    if (status) return `OddAlerts fixture lookup failed (HTTP ${status}).`;
+    return `OddAlerts fixture lookup failed: ${error.message}`;
+  }
+  return 'OddAlerts fixture lookup failed with an unknown error.';
+}
+
+function fixtureRequestFailureMessage(error: unknown): string {
+  if (error instanceof Error) {
+    const status = error.message.match(/OddAlerts API (\d{3})/i)?.[1];
+    if (status) return `OddAlerts fixture-detail request failed (HTTP ${status}).`;
+    if (/timed out/i.test(error.message)) return 'OddAlerts fixture-detail request timed out.';
+  }
+  return 'OddAlerts fixture-detail request failed (network error).';
+}
+
+function failedModelLookupStatuses(
+  events: readonly HbEvent[],
+  error: unknown,
+): Map<number, ModelLookupStatus> {
+  const message = lookupFailureMessage(error);
+  return new Map(events.map((event) => [event.id, { state: 'lookup_failed', message }]));
+}
 
 /**
  * Resolve our model's 1X2 probabilities for a set of Hollywoodbets events.
@@ -150,8 +198,8 @@ type ModelEvidenceBundle = {
  * country gate, kick-off tolerance and the squad-tier rules, so a reserve side
  * can never pick up the senior fixture's model.
  *
- * Fetches are sequential and capped: an unmatched or unfetched event yields no
- * entry, and `buildFusionRows` reports that as "no model" rather than a zero.
+ * Every matched fixture is fetched sequentially through OddAlerts' shared
+ * rate limiter and retry queue. Per-fixture status explains missing evidence.
  */
 async function modelProbsForEvents(
   events: HbEvent[],
@@ -159,8 +207,10 @@ async function modelProbsForEvents(
   countryName: string,
   markets: readonly (string | number)[],
   signal: AbortSignal,
+  onProgress?: ModelLookupProgress,
 ): Promise<ModelEvidenceBundle> {
   const models = new Map<number, Probs>();
+  const modelLookupStatuses = pendingModelLookupStatuses(events);
   const strategyContexts = new Map<number, StrategyFixtureContext>();
   const oddAlertsFixtureByEvent = new Map<
     number,
@@ -199,8 +249,16 @@ async function modelProbsForEvents(
   const pinnacleRows = pinnacleRowsFromFixtureOdds(fixtures);
   const pinnacleCapturedAt = new Date().toISOString();
   if (fixtures.length === 0) {
+    for (const event of events) {
+      modelLookupStatuses.set(event.id, {
+        state: 'no_match',
+        message: 'No OddAlerts fixture was found in the selected competition and kickoff window.',
+      });
+    }
+    onProgress?.(new Map(models), new Map(modelLookupStatuses));
     return {
       models,
+      modelLookupStatuses,
       strategyContexts,
       oddAlertsFixtureByEvent,
       pinnacleRows,
@@ -227,40 +285,80 @@ async function modelProbsForEvents(
         : null,
     });
   }
+  const matchedEventIds = new Set(pairs.map((pair) => pair.event.id));
+  for (const event of events) {
+    modelLookupStatuses.set(event.id, matchedEventIds.has(event.id)
+      ? { state: 'queued', message: 'Matched to OddAlerts; probability lookup is queued.' }
+      : { state: 'no_match', message: 'No OddAlerts fixture matched these teams and kickoff.' });
+  }
+  onProgress?.(new Map(models), new Map(modelLookupStatuses));
+
   const details: { eventId: number; detail: RawFixtureDetail }[] = [];
 
-  for (const pair of pairs.slice(0, MAX_MODEL_LOOKUPS)) {
+  for (const pair of pairs) {
     if (signal.aborted) {
-      return { models, strategyContexts, oddAlertsFixtureByEvent, pinnacleRows, pinnacleCapturedAt };
+      return { models, modelLookupStatuses, strategyContexts, oddAlertsFixtureByEvent, pinnacleRows, pinnacleCapturedAt };
     }
-    let detail;
+    modelLookupStatuses.set(pair.event.id, {
+      state: 'loading',
+      message: 'Loading probability data from OddAlerts.',
+    });
+    onProgress?.(new Map(models), new Map(modelLookupStatuses));
+
+    let detail: RawFixtureDetail | null;
     try {
       detail = await fetchFixtureDetail(pair.fixture.fixtureId, signal);
-    } catch {
-      continue; // one bad fixture must not sink the panel
+    } catch (error) {
+      if (signal.aborted) {
+        return { models, modelLookupStatuses, strategyContexts, oddAlertsFixtureByEvent, pinnacleRows, pinnacleCapturedAt };
+      }
+      modelLookupStatuses.set(pair.event.id, {
+        state: 'request_failed',
+        message: fixtureRequestFailureMessage(error),
+      });
+      onProgress?.(new Map(models), new Map(modelLookupStatuses));
+      continue;
     }
-    if (!detail) continue;
+    if (signal.aborted) {
+      return { models, modelLookupStatuses, strategyContexts, oddAlertsFixtureByEvent, pinnacleRows, pinnacleCapturedAt };
+    }
+    if (!detail) {
+      modelLookupStatuses.set(pair.event.id, {
+        state: 'detail_missing',
+        message: 'OddAlerts returned no detail record for the matched fixture.',
+      });
+      onProgress?.(new Map(models), new Map(modelLookupStatuses));
+      continue;
+    }
     details.push({ eventId: pair.event.id, detail });
-    if (detail.probability) {
-      const p = predictionFromApiProbability(detail.probability);
-      const rawOver05 = detail.probability.o05;
-      models.set(pair.event.id, {
-        home: p.homeWin,
-        draw: p.draw,
-        away: p.awayWin,
-        btts: p.btts,
-        over05: typeof rawOver05 === 'number' && Number.isFinite(rawOver05) ? rawOver05 / 100 : undefined,
-        over15: p.over15,
-        over25: p.over25,
-        over35: p.over35,
+    const parsedProbability = parseOddAlertsModelProbability(detail.probability);
+    if (parsedProbability.state === 'missing_probability') {
+      modelLookupStatuses.set(pair.event.id, {
+        state: 'probability_missing',
+        message: 'OddAlerts returned fixture details but no probability payload.',
+      });
+    } else if (parsedProbability.state === 'invalid_probability') {
+      modelLookupStatuses.set(pair.event.id, {
+        state: 'probability_invalid',
+        message: 'OddAlerts probabilities are missing or invalid for Home, Draw, or Away.',
+      });
+    } else {
+      models.set(pair.event.id, parsedProbability.model);
+      const missingMarkets = parsedProbability.unavailableMarkets.length > 0
+        ? ` No usable MM was returned for: ${parsedProbability.unavailableMarkets.join(', ')}.`
+        : '';
+      modelLookupStatuses.set(pair.event.id, {
+        state: 'available',
+        message: `Valid OddAlerts Home/Draw/Away probabilities loaded.${missingMarkets}`,
       });
     }
+    onProgress?.(new Map(models), new Map(modelLookupStatuses));
   }
 
   const standingsCache = new Map<string, Promise<StandingRow[]>>();
   for (const item of details.slice(0, MAX_STRATEGY_CONTEXTS)) {
     if (signal.aborted) {
-      return { models, strategyContexts, oddAlertsFixtureByEvent, pinnacleRows, pinnacleCapturedAt };
+      return { models, modelLookupStatuses, strategyContexts, oddAlertsFixtureByEvent, pinnacleRows, pinnacleCapturedAt };
     }
     const detail = item.detail;
     let standings: StandingRow[] = [];
@@ -294,7 +392,7 @@ async function modelProbsForEvents(
     strategyContexts.set(item.eventId, { detail, standings, recentFixtures });
   }
 
-  return { models, strategyContexts, oddAlertsFixtureByEvent, pinnacleRows, pinnacleCapturedAt };
+  return { models, modelLookupStatuses, strategyContexts, oddAlertsFixtureByEvent, pinnacleRows, pinnacleCapturedAt };
 }
 
 /** Browse the same country/competition tree as Hollywood; never silently pick a league. */
@@ -339,6 +437,7 @@ export function useHollywoodPopularOdds(enabled = true): HollywoodPopularOddsSta
         setState({ ...EMPTY, source, events: initial, observedAt: initialObservedAt, rows: initialRows,
           marketRows: initial.flatMap((event) => buildMarketRows(event, null, ctx)),
           fixtureCount: initial.length, pricedFixtureCount: initialRows.length,
+          modelLookupStatuses: pendingModelLookupStatuses(initial),
           loading: true });
 
         // Keep every fixture returned for this competition, including those without model evidence.
@@ -351,6 +450,7 @@ export function useHollywoodPopularOdds(enabled = true): HollywoodPopularOddsSta
         const pricedFixtureCount = new Set(marketRows.map((row) => row.eventId)).size;
         setState({ ...EMPTY, source, events, observedAt, rows, marketRows,
           fixtureCount: events.length, pricedFixtureCount, enriching: events.length > 0,
+          modelLookupStatuses: pendingModelLookupStatuses(events),
           pinnacleLoading: events.length > 0 });
         if (events.length === 0) return;
 
@@ -380,10 +480,23 @@ export function useHollywoodPopularOdds(enabled = true): HollywoodPopularOddsSta
             category.name,
             marketFilters.upcoming,
             signal,
+            (models, statuses) => {
+              if (signal.aborted) return;
+              const lookup = (event: HbEvent) => models.get(event.id) ?? null;
+              setState((current) => ({
+                ...current,
+                rows: buildFusionRows(events, ctx, lookup),
+                marketRows: events.flatMap((event) => buildMarketRows(event, lookup(event), ctx)),
+                modelFixtureCount: models.size,
+                modelLookupStatuses: new Map(statuses),
+              }));
+            },
           ),
         ]).then(([result]) => result);
         if (signal.aborted) return;
         const bundle = evidence.status === 'fulfilled' ? evidence.value : null;
+        const modelLookupStatuses = bundle?.modelLookupStatuses
+          ?? failedModelLookupStatuses(events, evidence.status === 'rejected' ? evidence.reason : null);
         if (evidence.status === 'rejected') {
           errors.push(`Pinnacle fixture lookup unavailable: ${String(evidence.reason)}`);
         }
@@ -467,6 +580,7 @@ export function useHollywoodPopularOdds(enabled = true): HollywoodPopularOddsSta
           rows: buildFusionRows(events, ctx, lookup), marketRows: enrichedRows,
           fixtureCount: events.length, pricedFixtureCount,
           modelFixtureCount: bundle?.models.size ?? 0,
+          modelLookupStatuses,
           strategyFixtureCount: bundle?.strategyContexts.size ?? 0,
           strategyContexts: bundle?.strategyContexts ?? new Map(),
           bookmakers: books.status === 'fulfilled' ? mergeProviderBookmakers(books.value) : PRIORITY_BOOKMAKERS,

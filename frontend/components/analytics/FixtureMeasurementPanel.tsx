@@ -1,6 +1,6 @@
 /**
- * Probability checker UI for Strategy Builder — scores upcoming fixtures with
- * the seven peg graders. Does not alter listing / grade-qualification results.
+ * Probability checker UI — left tools · right strategy · register score · peg graders.
+ * Does not alter listing / grade-qualification results.
  */
 import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -17,12 +17,15 @@ import {
   resolveWeights,
   sortMeasurements,
   systemWeights,
+  type GoalsApproach,
   type MeasurementMarket,
   type MeasureListItem,
   type MeasureSort,
   type PegGroupId,
   type PegWeights,
   type PointMode,
+  type StatRead,
+  type ToolFlag,
 } from '@/utils/fixtureMeasurement';
 import { fonts, layout, spacing, theme } from '@/styles/theme';
 
@@ -50,8 +53,52 @@ function strengthTone(pct: number): string {
   return theme.loss;
 }
 
+function fmtRead(s: StatRead): string {
+  if (s.value == null) return '—';
+  const v = s.raw ? s.value.toFixed(2) : `${Math.round(s.value)}%`;
+  if (s.side && s.leagueAvg != null) {
+    const avg = s.raw ? s.leagueAvg.toFixed(2) : `${Math.round(s.leagueAvg)}%`;
+    const mark = s.side === 'above' ? '↑' : s.side === 'below' ? '↓' : '=';
+    return `${v} ${mark}L${avg}`;
+  }
+  return v;
+}
+
+function FlagList({ title, flags }: { title: string; flags: ToolFlag[] }) {
+  if (!flags.length) return null;
+  return (
+    <View style={styles.block}>
+      <Text style={styles.blockTitle}>{title}</Text>
+      {flags.slice(0, 8).map((f) => (
+        <Text key={f.id} style={[styles.flagLine, { color: f.ok ? theme.accentGreen : theme.textMuted }]}>
+          {f.ok ? '✓' : '·'} {f.label} — {f.detail}
+        </Text>
+      ))}
+      {flags.length > 8 ? <Text style={styles.more}>+{flags.length - 8} more</Text> : null}
+    </View>
+  );
+}
+
+function StatGrid({ title, rows }: { title: string; rows: StatRead[] }) {
+  if (!rows.length) return null;
+  return (
+    <View style={styles.block}>
+      <Text style={styles.blockTitle}>{title}</Text>
+      <View style={styles.statGrid}>
+        {rows.map((s) => (
+          <View key={`${title}-${s.key}`} style={styles.statCell}>
+            <Text style={styles.statKey}>{s.label}</Text>
+            <Text style={styles.statVal}>{fmtRead(s)}</Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 export default function FixtureMeasurementPanel({ fixtures, bundles, loading, narrow }: Props) {
   const [market, setMarket] = useState<MeasurementMarket>('ft_btts');
+  const [approach, setApproach] = useState<GoalsApproach>('up');
   const [pointMode, setPointMode] = useState<PointMode>('system');
   const [manual, setManual] = useState<PegWeights>(() => systemWeights());
   const [sort, setSort] = useState<MeasureSort>('probability');
@@ -68,19 +115,29 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
     return m;
   }, [bundles]);
 
+  // Cap how many upcoming fixtures we score in one pass — full boards are only
+  // built when a card is opened (detail:true), which keeps the tab from OOM'ing.
+  const MEASURE_FIXTURE_CAP = 60;
   const rows = useMemo(() => {
     const out: MeasureListItem<Fixture>[] = [];
+    let seen = 0;
     for (const fx of fixtures) {
       if (fx.home.id == null || fx.away.id == null) continue;
+      if (seen >= MEASURE_FIXTURE_CAP) break;
+      seen += 1;
       const bundle = bundleByComp.get(fx.competition.name);
       const measurement = measureFixture({
         homeName: fx.home.name,
         homeId: fx.home.id,
         awayName: fx.away.name,
         awayId: fx.away.id,
+        competition: fx.competition.name,
         stats: bundle?.stats,
+        fixtures: null,
         market,
         weights,
+        approach,
+        detail: false,
       });
       out.push({
         key: String(fx.id),
@@ -93,7 +150,27 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
       });
     }
     return sortMeasurements(out, sort);
-  }, [fixtures, bundleByComp, market, weights, sort]);
+  }, [fixtures, bundleByComp, market, weights, sort, approach]);
+
+  const openDetail = useMemo(() => {
+    if (!openKey) return null;
+    const row = rows.find((r) => r.key === openKey);
+    if (!row) return null;
+    const bundle = bundleByComp.get(row.competition);
+    return measureFixture({
+      homeName: row.homeName,
+      homeId: row.source.home.id,
+      awayName: row.awayName,
+      awayId: row.source.away.id,
+      competition: row.competition,
+      stats: bundle?.stats,
+      fixtures: null,
+      market,
+      weights,
+      approach,
+      detail: true,
+    });
+  }, [openKey, rows, bundleByComp, market, weights, approach]);
 
   const leagueOptions = useMemo(() => {
     const names = [...new Set(rows.map((r) => r.competition))].sort();
@@ -128,8 +205,8 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
   return (
     <View style={styles.wrap}>
       <Text style={styles.hint}>
-        Probability checker — scores upcoming fixtures with seven peg graders. Listing / grade-qualification stays untouched.
-        Gate: overall ≥ 8 · home ≥ 4 · away ≥ 4. Round 1 market: {marketMeta?.label ?? 'FT BTTS'} (venue BTTS ≥ {BTTS_PROB_FLOOR}%).
+        Skeleton probability checker — left tools · right strategy · register the score · peg graders (Gr1=7 … Gr7=1).
+        Gate: overall ≥ 8 · home ≥ 4 · away ≥ 4. Venue BTTS floor {BTTS_PROB_FLOOR}%. Scans top leagues only; tap a fixture for the full board (keeps memory light).
       </Text>
 
       <View style={[styles.row, narrow && styles.col]}>
@@ -161,16 +238,18 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
       </View>
 
       <View style={styles.modeRow}>
+        {([['up', 'Goals ↑'], ['down', 'Goals ↓']] as const).map(([v, label]) => {
+          const on = approach === v;
+          return (
+            <Pressable key={v} accessibilityRole="button" accessibilityState={{ selected: on }} onPress={() => setApproach(v)} style={[styles.modeBtn, on && styles.modeBtnOn]}>
+              <Text style={[styles.modeBtnText, on && styles.modeBtnTextOn]}>{label}</Text>
+            </Pressable>
+          );
+        })}
         {([['system', 'System points'], ['manual', 'My points']] as const).map(([v, label]) => {
           const on = pointMode === v;
           return (
-            <Pressable
-              key={v}
-              accessibilityRole="button"
-              accessibilityState={{ selected: on }}
-              onPress={() => setPointMode(v)}
-              style={[styles.modeBtn, on && styles.modeBtnOn]}
-            >
+            <Pressable key={v} accessibilityRole="button" accessibilityState={{ selected: on }} onPress={() => setPointMode(v)} style={[styles.modeBtn, on && styles.modeBtnOn]}>
               <Text style={[styles.modeBtnText, on && styles.modeBtnTextOn]}>{label}</Text>
             </Pressable>
           );
@@ -194,7 +273,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
 
       <View style={styles.weightsCard}>
         <Text style={styles.weightsTitle}>
-          Peg graders · {pointMode === 'system' ? 'system weights (1→7 pts)' : 'your weights'}
+          Peg graders · {pointMode === 'system' ? 'system weights (Gr1→7 pts)' : 'your weights'}
         </Text>
         <View style={styles.weightGrid}>
           {PEG_GROUPS.map((g) => (
@@ -232,13 +311,14 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
       ) : (
         <>
           <Text style={styles.countLine}>
-            {filtered.length} fixture{filtered.length === 1 ? '' : 's'} · preferred {marketMeta?.preferred ?? 'BTTS Yes'}
+            {filtered.length} fixture{filtered.length === 1 ? '' : 's'} · {marketMeta?.preferred ?? 'BTTS Yes'} · {approach === 'up' ? 'goals ↑' : 'goals ↓'}
           </Text>
           <PageControls page={safe} pages={pages} total={filtered.length} from={start + 1} to={start + visible.length} onChange={setPage} />
           <View style={styles.list}>
             {visible.map((r) => {
               const open = openKey === r.key;
-              const m = r.measurement;
+              const m = open && openDetail ? openDetail : r.measurement;
+              const ruleHits = m.rule1.filter((s) => s.ok).length;
               return (
                 <Pressable
                   key={r.key}
@@ -267,30 +347,59 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                     ) : (
                       <Text style={[styles.pill, { color: theme.loss }]}>Gated</Text>
                     )}
-                    {m.strategyLetter ? (
-                      <Text style={styles.pill}>Letter {m.strategyLetter}</Text>
-                    ) : null}
+                    <Text style={styles.pill}>{m.register.label}</Text>
+                    <Text style={styles.pill}>Rule1 {ruleHits}/14</Text>
+                    <Text style={styles.pill}>Reg {m.register.hits}/{m.register.possible}</Text>
+                    {m.strategyLetter ? <Text style={styles.pill}>Letter {m.strategyLetter}</Text> : null}
                     {m.topMarkets.map((t) => (
                       <Text key={t} style={styles.pill}>{t}</Text>
                     ))}
                   </View>
 
-                  {open ? (
+                  {open && m.eligible ? (
                     <View style={styles.detail}>
-                      <Text style={styles.detailLine}>
-                        Home BTTS (H) {m.home.venueBtts == null ? '—' : `${Math.round(m.home.venueBtts)}%`}
-                        {' · '}Away BTTS (A) {m.away.venueBtts == null ? '—' : `${Math.round(m.away.venueBtts)}%`}
-                        {' · '}MP H {m.home.overallMp ?? '—'}/{m.home.homeMp ?? '—'}/{m.home.awayMp ?? '—'}
-                        {' · '}A {m.away.overallMp ?? '—'}/{m.away.homeMp ?? '—'}/{m.away.awayMp ?? '—'}
-                      </Text>
-                      {m.characterMixNote ? (
-                        <Text style={styles.detailLine}>{m.characterMixNote}</Text>
-                      ) : null}
-                      {!m.eligible ? (
-                        <Text style={styles.gateReason}>
-                          {[...m.homeGate.reasons.map((x) => `Home ${x}`), ...m.awayGate.reasons.map((x) => `Away ${x}`)].join(' · ') || 'Missing league export'}
-                        </Text>
-                      ) : null}
+                      <View style={[styles.split, narrow && styles.col]}>
+                        <View style={[styles.half, narrow && styles.full]}>
+                          <Text style={styles.sideTitle}>Left · Tools (M1)</Text>
+                          <StatGrid title={`Home · ${r.homeName}`} rows={m.left.homeStats} />
+                          <StatGrid title={`Away · ${r.awayName}`} rows={m.left.awayStats} />
+                          <StatGrid title="Scoring · home" rows={m.left.scoringHome} />
+                          <StatGrid title="Scoring · away" rows={m.left.scoringAway} />
+                          <StatGrid title="Conceding · home" rows={m.left.concedingHome} />
+                          <StatGrid title="Conceding · away" rows={m.left.concedingAway} />
+                          <FlagList title="DA · Home/Away" flags={m.left.daHomeAway} />
+                          <FlagList title="DA · 1H/2H" flags={m.left.daHalves} />
+                          <FlagList title="Opposites" flags={m.left.opposites} />
+                        </View>
+                        <View style={[styles.half, narrow && styles.full]}>
+                          <Text style={styles.sideTitle}>Right · Strategy</Text>
+                          <FlagList title="Strategy enhanced" flags={m.right.enhanced} />
+                          <FlagList title="Concoction" flags={m.right.concoction} />
+                          <FlagList title="Trigger" flags={m.right.trigger} />
+                          <FlagList title="Allowing" flags={m.right.allowing} />
+                          <FlagList title="Hunger" flags={m.right.hunger} />
+                          <FlagList title="Scarcity" flags={m.right.scarcity} />
+                          <FlagList title="Limiting ↑↓" flags={m.right.limiting} />
+                          <FlagList title="Colour verification" flags={m.right.colourVerification} />
+                          <View style={styles.registerBox}>
+                            <Text style={styles.registerTitle}>{m.register.label}</Text>
+                            <Text style={styles.registerScore}>{m.register.hits}/{m.register.possible}</Text>
+                            <Text style={styles.registerNote}>{m.register.note}</Text>
+                          </View>
+                        </View>
+                      </View>
+
+                      <View style={styles.block}>
+                        <Text style={styles.blockTitle}>Page 2 · Full-time Rule 1 ({ruleHits}/14)</Text>
+                        {m.rule1.map((s) => (
+                          <Text key={s.id} style={[styles.flagLine, { color: s.ok ? theme.accentGreen : theme.textMuted }]}>
+                            {s.ok ? '✓' : '·'} {s.n}. {s.label} · {s.valueText} — {s.detail}
+                          </Text>
+                        ))}
+                      </View>
+
+                      {m.characterMixNote ? <Text style={styles.detailLine}>{m.characterMixNote}</Text> : null}
+
                       {m.groups.map((g) => {
                         const def = PEG_GROUPS.find((x) => x.id === g.groupId)!;
                         return (
@@ -300,7 +409,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                               <Text style={styles.groupScore}>{g.earned}/{g.weight}</Text>
                             </View>
                             {g.hits.map((h) => (
-                              <Text key={h.id} style={[styles.hitLine, { color: h.ok ? theme.accentGreen : theme.textMuted }]}>
+                              <Text key={h.id} style={[styles.flagLine, { color: h.ok ? theme.accentGreen : theme.textMuted }]}>
                                 {h.ok ? '✓' : '·'} {h.label} — {h.detail}
                               </Text>
                             ))}
@@ -308,8 +417,14 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                         );
                       })}
                     </View>
+                  ) : open && !m.eligible ? (
+                    <View style={styles.detail}>
+                      <Text style={styles.gateReason}>
+                        {[...m.homeGate.reasons.map((x) => `Home ${x}`), ...m.awayGate.reasons.map((x) => `Away ${x}`)].join(' · ') || 'Missing league export'}
+                      </Text>
+                    </View>
                   ) : (
-                    <Text style={styles.tapHint}>Tap for peg breakdown</Text>
+                    <Text style={styles.tapHint}>Tap for left tools · right strategy · Rule 1 · peg breakdown</Text>
                   )}
                 </Pressable>
               );
@@ -350,10 +465,7 @@ const styles = StyleSheet.create({
   weightGrid: { gap: spacing.xs },
   weightRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   weightMeta: { flex: 1, flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, minWidth: 0 },
-  weightRank: {
-    fontFamily: fonts.bodySemiBold, fontSize: 11, color: theme.accentPurple,
-    minWidth: 22, marginTop: 2,
-  },
+  weightRank: { fontFamily: fonts.bodySemiBold, fontSize: 11, color: theme.accentPurple, minWidth: 22, marginTop: 2 },
   weightLabel: { fontFamily: fonts.bodySemiBold, fontSize: 12, color: theme.textPrimary },
   weightNote: { fontFamily: fonts.body, fontSize: 10, color: theme.textMuted, lineHeight: 14 },
   weightInput: {
@@ -383,9 +495,33 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8, paddingVertical: 2, overflow: 'hidden',
   },
   tapHint: { fontFamily: fonts.body, fontSize: 10, color: theme.textFaint },
-  detail: { marginTop: 4, gap: 6 },
+  detail: { marginTop: 4, gap: 8 },
   detailLine: { fontFamily: fonts.body, fontSize: 11, color: theme.textMuted, lineHeight: 16 },
   gateReason: { fontFamily: fonts.body, fontSize: 11, color: theme.loss, lineHeight: 16 },
+  split: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' },
+  half: { flex: 1, minWidth: 0, gap: spacing.xs },
+  sideTitle: { fontFamily: fonts.bodySemiBold, fontSize: 13, color: theme.accentPurple, marginBottom: 2 },
+  block: {
+    borderWidth: 1, borderColor: theme.border, borderRadius: layout.borderRadius,
+    padding: spacing.sm, backgroundColor: theme.surfaceHover, gap: 3, marginBottom: 4,
+  },
+  blockTitle: { fontFamily: fonts.bodySemiBold, fontSize: 11, color: theme.textPrimary, marginBottom: 2 },
+  flagLine: { fontFamily: fonts.body, fontSize: 11, lineHeight: 15 },
+  more: { fontFamily: fonts.body, fontSize: 10, color: theme.textFaint },
+  statGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  statCell: {
+    borderWidth: 1, borderColor: theme.border, borderRadius: 6,
+    paddingHorizontal: 6, paddingVertical: 4, minWidth: 64,
+  },
+  statKey: { fontFamily: fonts.bodySemiBold, fontSize: 9, color: theme.textMuted, textTransform: 'uppercase' },
+  statVal: { fontFamily: fonts.bodySemiBold, fontSize: 12, color: theme.textPrimary },
+  registerBox: {
+    borderWidth: 1.5, borderColor: theme.accentPurple, borderRadius: layout.borderRadius,
+    padding: spacing.sm, backgroundColor: 'rgba(124,58,237,0.06)', gap: 2, marginTop: 4,
+  },
+  registerTitle: { fontFamily: fonts.bodySemiBold, fontSize: 12, color: theme.accentPurple },
+  registerScore: { fontFamily: fonts.display, fontSize: 20, color: theme.textPrimary },
+  registerNote: { fontFamily: fonts.body, fontSize: 10, color: theme.textMuted, lineHeight: 14 },
   groupBlock: {
     borderWidth: 1, borderColor: theme.border, borderRadius: layout.borderRadius,
     padding: spacing.sm, backgroundColor: theme.surfaceHover, gap: 3,
@@ -393,5 +529,4 @@ const styles = StyleSheet.create({
   groupHead: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.sm },
   groupTitle: { fontFamily: fonts.bodySemiBold, fontSize: 12, color: theme.textPrimary, flex: 1 },
   groupScore: { fontFamily: fonts.bodySemiBold, fontSize: 12, color: theme.accentPurple },
-  hitLine: { fontFamily: fonts.body, fontSize: 11, lineHeight: 15 },
 });

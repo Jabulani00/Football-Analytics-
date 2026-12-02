@@ -2,7 +2,12 @@ import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
 import { clientStaleTime } from '@/services/oddAlertsCachePolicy';
-import { detectKind, fetchAllCompetitions, fetchAllUpcomingFixtures, type RawFixture } from '@/services/oddAlerts';
+import {
+  detectKind,
+  fetchAllCompetitions,
+  fetchUpcomingFixtureScan,
+  type RawFixture,
+} from '@/services/oddAlerts';
 
 /** Friendly competitions (e.g. "Club Friendlies") are not gradeable domestic leagues. */
 const FRIENDLY_RE = /friendl/i;
@@ -34,6 +39,30 @@ export type LiveCompetition = {
   /** Default-ordering tier: 0 = domestic league, 1 = cup, 2 = friendly/youth. */
   rank: number;
 };
+
+export type LiveCompetitionFeedOptions = {
+  enabled?: boolean;
+  odds?: {
+    bookmakerSlug: string;
+    markets: readonly (string | number)[];
+    oddsType?: 'opening' | 'closing' | 'peak';
+  };
+};
+
+export type LiveCompetitionFeed = {
+  competitions: LiveCompetition[];
+  fixtures: RawFixture[];
+  pagesFetched: number;
+  totalPages: number | null;
+  truncated: boolean;
+  fetchedAt: string | null;
+  loading: boolean;
+  error: string | null;
+  enabled: boolean;
+  refresh: () => void;
+};
+
+const EMPTY_FIXTURES: RawFixture[] = [];
 
 /**
  * Default-ordering tier. Domestic leagues predict best (self-contained results),
@@ -81,26 +110,57 @@ function competitionsFrom(rows: RawFixture[] | undefined): LiveCompetition[] {
  * active, sourced live from the API. Sorted by activity (most upcoming fixtures
  * first) so the default selection is a competition likely to have results.
  */
-export function useLiveCompetitionFeed(days = 3): {
-  competitions: LiveCompetition[];
-  loading: boolean;
-  error: string | null;
-} {
+export function useLiveCompetitionFeed(
+  days = 3,
+  options: LiveCompetitionFeedOptions = {},
+): LiveCompetitionFeed {
+  const bookmakerSlug = options.odds?.bookmakerSlug.trim() ?? '';
+  const marketFilters = [...new Set(options.odds?.markets.map(String) ?? [])].sort();
+  const oddsType = options.odds?.oddsType ?? 'closing';
+  const requestEnabled = options.enabled ?? true;
+  const oddsReady = options.odds == null || (bookmakerSlug.length > 0 && marketFilters.length > 0);
+  const enabled = requestEnabled && oddsReady;
+  const requestKey = options.odds
+    ? `${bookmakerSlug}:${marketFilters.join(',')}:${oddsType}`
+    : 'summary';
+
   // The active-LEAGUE set changes slowly (a league stays "active" for its whole
   // season), so enumerate every page of the upcoming window under a dedicated key
   // with a long stale time — kept separate from the 20s live-fixtures feed so we
   // don't re-page ~40 requests every few seconds.
   const query = useQuery({
-    queryKey: ['active-league-feed', days],
-    queryFn: ({ signal }) => fetchAllUpcomingFixtures({ days, maxPages: ACTIVE_FEED_MAX_PAGES }, signal),
+    queryKey: ['active-league-feed', days, requestKey],
+    queryFn: ({ signal }) => fetchUpcomingFixtureScan({
+      days,
+      maxPages: ACTIVE_FEED_MAX_PAGES,
+      ...(options.odds ? {
+        include: 'probability,odds',
+        bookmakers: bookmakerSlug,
+        markets: marketFilters.join(','),
+        oddsType,
+      } : {}),
+    }, signal),
+    enabled,
     staleTime: 10 * 60_000,
   });
 
-  const competitions = useMemo(() => competitionsFrom(query.data), [query.data]);
+  const fixtures = query.data?.fixtures ?? EMPTY_FIXTURES;
+  const competitions = useMemo(() => competitionsFrom(fixtures), [fixtures]);
   const error =
     query.error instanceof Error ? query.error.message : query.error ? String(query.error) : null;
 
-  return { competitions, loading: query.isPending, error };
+  return {
+    competitions,
+    fixtures,
+    pagesFetched: query.data?.pagesFetched ?? 0,
+    totalPages: query.data?.totalPages ?? null,
+    truncated: query.data?.truncated ?? false,
+    fetchedAt: query.data?.fetchedAt ?? null,
+    loading: enabled && (query.isPending || query.isFetching),
+    error,
+    enabled,
+    refresh: () => { void query.refetch(); },
+  };
 }
 
 export function useLiveCompetitions(days = 3): LiveCompetition[] {

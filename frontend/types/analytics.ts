@@ -132,7 +132,6 @@ export type AnalyticsTab =
   | 'finder'
   | 'streams'
   | 'strategies'
-  | 'odds'
   | 'hollywood'
   | 'betway'
   | 'betslip';

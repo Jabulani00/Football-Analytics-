@@ -17,6 +17,15 @@ export type PinnacleOddsRow = {
   [key: string]: unknown;
 };
 
+export type NormalizedBookmakerOddsRow = PinnacleOddsRow & {
+  fixture_id: number;
+  market_key: string;
+  outcome: string;
+  odds: number;
+  bookmaker_slug: string;
+  bookmaker_name: string;
+};
+
 export type FixtureOddsSource = {
   id: number;
   odds?: unknown;
@@ -193,35 +202,66 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Convert competition-scoped fixture odds into the common Pinnacle row shape. */
-export function pinnacleRowsFromFixtureOdds(
+function bookmakerKey(value: string): string {
+  return value.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function findBookmaker(
+  record: Record<string, unknown>,
+  keys: ReadonlySet<string>,
+): Record<string, unknown> | null {
+  for (const [key, value] of Object.entries(record)) {
+    if (keys.has(bookmakerKey(key)) && isRecord(value)) return value;
+  }
+  return null;
+}
+
+function containsBookmaker(
+  record: Record<string, unknown>,
+  keys: ReadonlySet<string>,
+): boolean {
+  return Object.entries(record).some(([key, value]) => keys.has(bookmakerKey(key)) && isRecord(value));
+}
+
+function unwrapOdds(record: Record<string, unknown>): Record<string, unknown> {
+  if (isRecord(record.markets)) return record.markets;
+  if (isRecord(record.odds)) return record.odds;
+  return record;
+}
+
+/** Convert fixture odds filtered to one provider into common market rows. */
+export function bookmakerRowsFromFixtureOdds(
   fixtures: readonly FixtureOddsSource[],
-): PinnacleOddsRow[] {
-  const rows: PinnacleOddsRow[] = [];
+  bookmakerSlug: string,
+  bookmakerName: string,
+  knownBookmakers: readonly { slug: string; name: string }[] = [],
+): NormalizedBookmakerOddsRow[] {
+  const selectedKeys = new Set([bookmakerSlug, bookmakerName].map(bookmakerKey).filter(Boolean));
+  const knownKeys = new Set([
+    ...selectedKeys,
+    ...knownBookmakers.flatMap((bookmaker) => [bookmaker.slug, bookmaker.name].map(bookmakerKey)),
+  ]);
+  if (selectedKeys.size === 0) throw new RangeError('A bookmaker slug or name is required.');
+
+  const rows: NormalizedBookmakerOddsRow[] = [];
   for (const fixture of fixtures) {
     if (!isRecord(fixture.odds)) continue;
     const root = fixture.odds;
-    const explicitBookmaker = Object.entries(root).find(([key, value]) =>
-      key.toLowerCase() === 'pinnacle' && isRecord(value));
-    const markets = explicitBookmaker
-      ? explicitBookmaker[1] as Record<string, unknown>
-      : root;
-    const nestedMarkets = isRecord(markets.markets)
-      ? markets.markets
-      : isRecord(markets.odds) ? markets.odds : markets;
+    const rootMarkets = unwrapOdds(root);
+    const selectedRoot = findBookmaker(root, selectedKeys) ?? findBookmaker(rootMarkets, selectedKeys);
+    if (!selectedRoot && (containsBookmaker(root, knownKeys) || containsBookmaker(rootMarkets, knownKeys))) {
+      continue;
+    }
+    const markets = unwrapOdds(selectedRoot ?? rootMarkets);
 
-    for (const [marketKey, value] of Object.entries(nestedMarkets)) {
+    for (const [marketKey, value] of Object.entries(markets)) {
       if (!isRecord(value)) continue;
-      const marketPinnacle = Object.entries(value).find(([key, child]) =>
-        key.toLowerCase() === 'pinnacle' && isRecord(child));
-      const outcomes = marketPinnacle ? marketPinnacle[1] as Record<string, unknown> : value;
+      const selectedMarket = findBookmaker(value, selectedKeys);
+      if (!selectedMarket && containsBookmaker(value, knownKeys)) continue;
+      const outcomes = selectedMarket ?? value;
       const selections = isRecord(outcomes.outcomes)
         ? outcomes.outcomes
         : isRecord(outcomes.odds) ? outcomes.odds : outcomes;
-      if (!explicitBookmaker && Object.keys(value).some((key) =>
-        /^(?:pinnacle|bet365|betway|hollywoodbets)$/i.test(key))) {
-        if (!marketPinnacle) continue;
-      }
       for (const [outcome, odds] of Object.entries(selections)) {
         const price = finitePrice(odds);
         if (price == null) continue;
@@ -230,13 +270,24 @@ export function pinnacleRowsFromFixtureOdds(
           market_key: marketKey,
           outcome,
           odds: price,
-          bookmaker_slug: 'pinnacle',
-          bookmaker_name: 'Pinnacle',
+          bookmaker_slug: bookmakerSlug,
+          bookmaker_name: bookmakerName,
         });
       }
     }
   }
   return rows;
+}
+
+/** Convert competition-scoped fixture odds into the common Pinnacle row shape. */
+export function pinnacleRowsFromFixtureOdds(
+  fixtures: readonly FixtureOddsSource[],
+): PinnacleOddsRow[] {
+  return bookmakerRowsFromFixtureOdds(fixtures, 'pinnacle', 'Pinnacle', [
+    { slug: 'bet365', name: 'Bet365' },
+    { slug: 'betway', name: 'Betway' },
+    { slug: 'hollywoodbets', name: 'Hollywoodbets' },
+  ]);
 }
 
 function isPinnacle(row: PinnacleOddsRow, pinnacleBookmakerId?: number): boolean {

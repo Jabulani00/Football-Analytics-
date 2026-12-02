@@ -10,12 +10,21 @@ type Props = {
   value: string;
   options: FilterOption[];
   onChange: (value: string) => void;
+  disabled?: boolean;
   style?: StyleProp<ViewStyle>;
   /** Shown when `value` matches no option. Defaults to "All". */
   emptyLabel?: string;
 };
 
-export default function FilterDropdown({ label, value, options, onChange, style, emptyLabel = 'All' }: Props) {
+export default function FilterDropdown({
+  label,
+  value,
+  options,
+  onChange,
+  disabled = false,
+  style,
+  emptyLabel = 'All',
+}: Props) {
   const narrow = useWindowDimensions().width < 720;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -32,9 +41,10 @@ export default function FilterDropdown({ label, value, options, onChange, style,
     <View style={[styles.field, style, narrow && styles.fieldNarrow]}>
       <Text style={styles.label}>{label}</Text>
       <Pressable
+        disabled={disabled}
         accessibilityRole="button"
         accessibilityLabel={`${label}: ${selected?.label ?? emptyLabel}`}
-        accessibilityState={{ expanded: open }}
+        accessibilityState={{ expanded: open, disabled }}
         onPress={() => {
           setQuery('');
           setOpen(true);
@@ -42,7 +52,8 @@ export default function FilterDropdown({ label, value, options, onChange, style,
         style={({ pressed, hovered }) => [
           styles.control,
           narrow && styles.controlNarrow,
-          (pressed || (Platform.OS === 'web' && hovered)) && styles.controlHover,
+          disabled && styles.controlDisabled,
+          !disabled && (pressed || (Platform.OS === 'web' && hovered)) && styles.controlHover,
         ]}>
         <Text style={styles.value} numberOfLines={1}>
           {selected?.label ?? emptyLabel}
@@ -139,6 +150,9 @@ const styles = StyleSheet.create({
   },
   controlNarrow: {
     minHeight: 48,
+  },
+  controlDisabled: {
+    opacity: 0.55,
   },
   controlHover: {
     borderColor: theme.accentGreen,

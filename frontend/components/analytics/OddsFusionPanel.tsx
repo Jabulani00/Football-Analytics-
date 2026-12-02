@@ -1,8 +1,5 @@
 import { isBookmakerSelected } from '@/services/bookmakerSelection';
-import BookmakerFixtures from '@/components/analytics/BookmakerFixtures';
 import BookmakerValueReview from '@/components/analytics/BookmakerValueReview';
-import { hollywoodFixture } from '@/services/bookmakerFixtures';
-import { fetchEventDetail } from '@/services/hollywoodbets';
 import {
   diagnoseHollywoodWithProvider,
   matchHollywoodWithPinnacle,
@@ -142,8 +139,6 @@ export default function OddsFusionPanel({
   live: HollywoodPopularOddsState;
   onAddLeg: (leg: BetSlipLeg) => void;
 }) {
-  const [showModel, setShowModel] = useState(false);
-  const fixtures = useMemo(() => live.events.map((event) => hollywoodFixture(event, live.observedAt, live.tournamentId != null && live.categoryId != null ? { tournamentId: live.tournamentId, tournamentName: live.source?.tournamentName ?? event.tournament, countryId: live.categoryId } : undefined)), [live.events, live.observedAt, live.tournamentId, live.categoryId, live.source?.tournamentName]);
   const [query, setQuery] = useState('');
   const [market, setMarket] = useState('');
   const [pinnacleMarket, setPinnacleMarket] = useState('');
@@ -224,15 +219,7 @@ export default function OddsFusionPanel({
 
   return (
     <View style={styles.container}>
-      <BookmakerFixtures key={`${live.categoryId}-${live.tournamentId}`} showLocationFilters={false} fixtures={fixtures} selectedLegs={selectedLegs} onToggleLeg={onAddLeg} loadMarkets={async (id) => {
-        const event = await fetchEventDetail(Number(id));
-        if (!event) throw new Error('This fixture is no longer offered by Hollywoodbets.');
-        return hollywoodFixture(event, new Date().toISOString(), live.tournamentId != null && live.categoryId != null ? { tournamentId: live.tournamentId, tournamentName: live.source?.tournamentName ?? event.tournament, countryId: live.categoryId } : undefined);
-      }} />
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded: showModel }} onPress={() => setShowModel((value) => !value)}>
-        <Text style={styles.sourceNote}>{showModel ? 'Hide model comparison and slip tools' : 'Show model comparison and slip tools'}</Text>
-      </Pressable>
-      {showModel ? <>
+      <SectionLabel style={styles.section}>Odds Page 2 - model, value and reference comparisons</SectionLabel>
       <Text style={styles.intro}>
         Browse Hollywoodbets prices for your selected country and competition.
         Matched model evidence adds probability comparisons and value analysis when available.
@@ -540,7 +527,6 @@ export default function OddsFusionPanel({
             </View>
           ))}
       </View>
-      </> : null}
     </View>
   );
 }
