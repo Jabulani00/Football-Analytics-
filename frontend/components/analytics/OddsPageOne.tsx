@@ -11,7 +11,9 @@ import {
   buildOddsPageOneAnalysis,
   buildOddsPageOneFixtures,
   confirmedHollywoodFixtureIds,
+  filterOddsPageOneFixtures,
   oddsPageOneMarketFilters,
+  oddsPageOneLocationOptions,
   parseOddAlertsModelProbability,
   type OpinionSelection,
   type ParsedOddAlertsModelProbability,
@@ -91,6 +93,8 @@ export default function OddsPageOne({
 }) {
   const [marketView, setMarketView] = useState<MarketView>('all');
   const [agreement, setAgreement] = useState('');
+  const [countryFilter, setCountryFilter] = useState('');
+  const [competitionFilter, setCompetitionFilter] = useState('');
   const marketFilterCount = useMemo(
     () => oddsPageOneMarketFilters(marketCatalog).length,
     [marketCatalog],
@@ -99,6 +103,20 @@ export default function OddsPageOne({
     ? buildOddsPageOneFixtures(feed.fixtures, bookmaker, bookmakers, marketCatalog, feed.fetchedAt ?? '')
     : [],
   [feedReady, bookmaker, bookmakers, marketCatalog, feed.fixtures, feed.fetchedAt]);
+  const allLocations = useMemo(
+    () => oddsPageOneLocationOptions(fixtures, ''),
+    [fixtures],
+  );
+  const selectedCountry = allLocations.countries.includes(countryFilter) ? countryFilter : '';
+  const competitionsForCountry = useMemo(
+    () => selectedCountry ? oddsPageOneLocationOptions(fixtures, selectedCountry).competitions : [],
+    [fixtures, selectedCountry],
+  );
+  const selectedCompetition = competitionsForCountry.includes(competitionFilter) ? competitionFilter : '';
+  const locationFiltered = useMemo(
+    () => filterOddsPageOneFixtures(fixtures, selectedCountry, selectedCompetition),
+    [fixtures, selectedCountry, selectedCompetition],
+  );
   const modelResults = useMemo(() => {
     const result = new Map<number, ParsedOddAlertsModelProbability>();
     for (const fixture of feed.fixtures) {
@@ -113,9 +131,10 @@ export default function OddsPageOne({
       buildOddsPageOneAnalysis(fixture, parsed?.state === 'available' ? parsed.model : null),
     ] as const;
   })), [fixtures, modelResults]);
-  const availableModelCount = [...modelResults.values()]
-    .filter((result) => result.state === 'available').length;
-  const filtered = fixtures.filter((fixture) =>
+  const availableModelCount = locationFiltered.filter((fixture) =>
+    modelResults.get(Number(fixture.id))?.state === 'available',
+  ).length;
+  const filtered = locationFiltered.filter((fixture) =>
     !agreement || assessMarketOpinion(analyses.get(fixture.id)?.teams ?? []).status === agreement,
   );
   const listing = useQuery({
@@ -145,6 +164,31 @@ export default function OddsPageOne({
       options={bookmakers.map((item) => ({ value: String(item.id), label: item.name }))}
       onChange={(value) => onSelectBookmaker(value ? Number(value) : null)}
     />
+    <View style={styles.controls}>
+      <FilterDropdown
+        label="Country / category"
+        value={selectedCountry}
+        options={[
+          { value: '', label: 'All countries / categories' },
+          ...allLocations.countries.map((value) => ({ value, label: value })),
+        ]}
+        onChange={(value) => {
+          setCountryFilter(value);
+          setCompetitionFilter('');
+        }}
+      />
+      <FilterDropdown
+        label="Competition"
+        value={selectedCompetition}
+        emptyLabel={selectedCountry ? 'All competitions' : 'Choose a country first'}
+        disabled={!selectedCountry}
+        options={[
+          { value: '', label: 'All competitions' },
+          ...competitionsForCountry.map((value) => ({ value, label: value })),
+        ]}
+        onChange={setCompetitionFilter}
+      />
+    </View>
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ disabled: !feedReady || feed.loading }}
@@ -194,9 +238,9 @@ export default function OddsPageOne({
           { value: 'disagree', label: 'Disagree - investigate opportunity' }, { value: 'no_preference', label: 'No preferred choice' },
           { value: 'no_model', label: 'MM unavailable' }, { value: 'model_tie', label: 'MM tied' }, { value: 'unavailable', label: 'Prices unavailable' }]} />
     </View>
-    <Text style={styles.text}>{filtered.length} of {fixtures.length} fixtures match the comparison filter. Additional classification filters apply below.</Text>
-    {feedReady && feed.fetchedAt && fixtures.length > 0 ? <Text style={styles.text}>
-      OddAlerts MM coverage: {availableModelCount} of {fixtures.length} fixtures have valid 1X2 probabilities.
+    <Text style={styles.text}>{filtered.length} of {locationFiltered.length} fixtures match the comparison filter. Additional classification filters apply below.</Text>
+    {feedReady && feed.fetchedAt && locationFiltered.length > 0 ? <Text style={styles.text}>
+      OddAlerts MM coverage: {availableModelCount} of {locationFiltered.length} fixtures have valid 1X2 probabilities.
     </Text> : null}
     <BookmakerFixtures key={bookmaker?.id ?? 'no-bookmaker'} fixtures={filtered} showLocationFilters={false}
       readOnlyPrices observationLabel="OddAlerts feed request started"

@@ -27,6 +27,33 @@ export type ParsedOddAlertsModelProbability =
   | { state: 'invalid_probability' }
   | { state: 'available'; model: ModelProbs; unavailableMarkets: string[] };
 
+function sortedUnique(values: readonly string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))]
+    .sort((left, right) => left.localeCompare(right));
+}
+
+export function oddsPageOneLocationOptions(
+  fixtures: readonly BookFixture[],
+  country: string,
+): { countries: string[]; competitions: string[] } {
+  const inCountry = fixtures.filter((fixture) => !country || fixture.country.trim() === country);
+  return {
+    countries: sortedUnique(fixtures.map((fixture) => fixture.country)),
+    competitions: sortedUnique(inCountry.map((fixture) => fixture.competition)),
+  };
+}
+
+export function filterOddsPageOneFixtures(
+  fixtures: readonly BookFixture[],
+  country: string,
+  competition: string,
+): BookFixture[] {
+  return fixtures.filter((fixture) =>
+    (!country || fixture.country.trim() === country)
+    && (!competition || fixture.competition.trim() === competition),
+  );
+}
+
 function probabilityFraction(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100
     ? value / 100

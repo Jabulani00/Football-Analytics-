@@ -4,7 +4,9 @@ import {
   buildOddsPageOneAnalysis,
   buildOddsPageOneFixtures,
   confirmedHollywoodFixtureIds,
+  filterOddsPageOneFixtures,
   oddsPageOneMarketFilters,
+  oddsPageOneLocationOptions,
   parseOddAlertsModelProbability,
   type OpinionSelection,
 } from '../services/oddsPageOne';
@@ -128,6 +130,24 @@ assert.equal(pageOneFixtures[0].bookmaker, 'Betway');
 assert.equal(pageOneFixtures[0].home.odds, 2.2);
 assert.equal(pageOneFixtures[0].away.odds, 3.4);
 assert.equal(pageOneFixtures[0].markets.length, 3);
+const sameCountryOtherCompetition = { ...pageOneFixtures[0], id: '102', competition: 'Cup' };
+const sameCompetitionOtherCountry = { ...pageOneFixtures[0], id: '103', country: 'England' };
+const locationFixtures = [pageOneFixtures[0], sameCountryOtherCompetition, sameCompetitionOtherCountry];
+const southAfricaOptions = oddsPageOneLocationOptions(locationFixtures, 'South Africa');
+assert.deepEqual(southAfricaOptions.countries, ['England', 'South Africa']);
+assert.deepEqual(southAfricaOptions.competitions, ['Cup', 'Premier League']);
+assert.deepEqual(
+  filterOddsPageOneFixtures(locationFixtures, 'South Africa', 'Premier League').map(({ id }) => id),
+  ['101'],
+);
+assert.deepEqual(
+  filterOddsPageOneFixtures(locationFixtures, 'South Africa', '').map(({ id }) => id),
+  ['101', '102'],
+);
+assert.deepEqual(
+  filterOddsPageOneFixtures(locationFixtures, '', '').map(({ id }) => id),
+  ['101', '102', '103'],
+);
 const parsed = parseOddAlertsModelProbability(rawFixture.probability);
 assert.equal(parsed.state, 'available');
 if (parsed.state === 'available') {
@@ -178,4 +198,4 @@ assert.equal(
   ).size,
   0,
 );
-console.log('Odds Page 1 feed tests passed: scoped markets, selected bookmaker closing odds, MM markets, and fresh Hollywood matches');
+console.log('Odds Page 1 feed tests passed: scoped markets, selected bookmaker closing odds, country/competition filters, MM markets, and fresh Hollywood matches');
