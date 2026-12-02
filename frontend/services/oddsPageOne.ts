@@ -1,10 +1,20 @@
-import type { BookFixture } from './bookmakerClassification';
-import { websitePriceFromNet } from './bookmakerClassification';
+import {
+  assessPair,
+  isThreeWayMarket,
+  opposingPairs,
+  websitePriceFromNet,
+  type BookFixture,
+  type BookMarket,
+  type Price,
+} from './bookmakerClassification';
 import { BET_TYPE, isMarketOpenStatus, type HbEvent } from './hollywoodTypes';
-import type { FusionRow, MarketRow } from './hollywoodFusion';
-import { assessPair, type Price } from './bookmakerClassification';
-import type { ModelProbs } from './hollywoodFusion';
-import type { Probability } from './oddAlerts';
+import type { FusionRow, MarketRow, ModelProbs } from './hollywoodFusion';
+import type { HwEventRow } from './hollywoodHunt';
+import { pairFixturesToEvents, snapshotFromEventRows } from './hollywoodHunt';
+import type { FixtureKey } from './hollywoodMatch';
+import { normalizeTeam } from './hollywoodMatch';
+import type { OddAlertsBookmaker, OddAlertsOddsMarket, Probability, RawFixture } from './oddAlerts';
+import { bookmakerRowsFromFixtureOdds } from './pinnacleOdds';
 
 export type OpinionSelection = { name: string; price: Price; probability: number | null };
 export type MarketOpinion = {
@@ -72,6 +82,286 @@ export function assessMarketOpinion(selections: readonly OpinionSelection[]): Ma
   if (!modelValid) return { ...result, status: 'no_model' };
   if (!result.machineOrder.length) return { ...result, status: 'model_tie' };
   return { ...result, status: result.machineOrder[0] === result.bookOrder[0] ? 'agree' : 'disagree' };
+}
+
+function catalogMarketKey(entry: OddAlertsOddsMarket): string | null {
+  const key = entry.market_key ?? entry.key;
+  return typeof key === 'string' && key.trim() ? key.trim() : null;
+}
+
+function catalogMarketName(entry: OddAlertsOddsMarket): string {
+  return entry.title_short ?? entry.title ?? entry.name ?? catalogMarketKey(entry) ?? 'Unknown market';
+}
+
+function normalizedMarketText(value: string): string {
+  return value.trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
+}
+
+function isPageOneMarket(entry: OddAlertsOddsMarket): boolean {
+  const key = catalogMarketKey(entry) ?? '';
+  const text = normalizedMarketText(`${key} ${catalogMarketName(entry)}`);
+  if (/\b(?:ht|half time|first half|second half|1st half|2nd half|1h|2h)\b/.test(text)) return false;
+  const btts = /\b(?:btts|both teams to score)\b/.test(text)
+    && !/\b[ou]\d+(?:\.\d+)?\b/.test(text);
+  const totals = /\btotal goals?\b|\bgoals? (?:over|under)\b|\bover\s*\/?\s*under\b/.test(text);
+  const fullTimeResult = /\b(?:ft|full time|fulltime|match|1x2|win draw win)\b/.test(text)
+    && /\b(?:result|1x2|win draw win)\b/.test(text);
+  return btts || totals || fullTimeResult;
+}
+
+/** Request only full-time result, BTTS, and total-goal prices used on Page 1. */
+export function oddsPageOneMarketFilters(
+  catalog: readonly OddAlertsOddsMarket[],
+): (string | number)[] {
+  const filters = new Map<string, string | number>();
+  for (const entry of catalog) {
+    if (!isPageOneMarket(entry)) continue;
+    const rawId = entry.market_id ?? entry.id;
+    const id = typeof rawId === 'number' ? rawId : Number(rawId);
+    if (Number.isSafeInteger(id) && id > 0) filters.set(String(id), id);
+    else {
+      const key = catalogMarketKey(entry);
+      if (key) filters.set(key.toLowerCase(), key);
+    }
+  }
+  return [...filters.values()];
+}
+
+function marketLine(entry: OddAlertsOddsMarket, key: string): number | null {
+  const label = `${entry.title_short ?? ''} ${entry.title ?? ''} ${entry.name ?? ''}`;
+  const encoded = /(?:_|-)(\d{2})$/.exec(key);
+  const named = /\b(\d+(?:\.\d+)?)\b/.exec(label);
+  if (named) {
+    const value = Number(named[1]);
+    return encoded && Number.isInteger(value) && Number(encoded[1]) === value
+      ? value / 10
+      : value;
+  }
+  return encoded ? Number(encoded[1]) / 10 : null;
+}
+
+function isFullTimeResult(market: BookMarket): boolean {
+  const text = normalizedMarketText(`${market.id} ${market.name}`);
+  return !/\b(?:ht|half time|first half|second half|1st half|2nd half)\b/.test(text)
+    && /\b(?:ft|full time|fulltime|match|1x2|win draw win)\b/.test(text)
+    && /\b(?:result|1x2|win draw win)\b/.test(text);
+}
+
+function outcomeSide(
+  outcome: string,
+  fixture: RawFixture,
+): 'home' | 'draw' | 'away' | null {
+  const text = normalizedMarketText(outcome);
+  if (['home', 'home win', 'home team', '1', 'home winner'].includes(text)
+    || normalizeTeam(outcome) === normalizeTeam(fixture.home_name)) return 'home';
+  if (['draw', 'tie', 'x'].includes(text)) return 'draw';
+  if (['away', 'away win', 'away team', '2', 'away winner'].includes(text)
+    || normalizeTeam(outcome) === normalizeTeam(fixture.away_name)) return 'away';
+  return null;
+}
+
+function displayOutcome(
+  outcome: string,
+  entry: OddAlertsOddsMarket,
+  key: string,
+  fixture: RawFixture,
+  line: number | null,
+): string {
+  if (isPageOneMarket(entry) && isFullTimeResult({
+    id: key,
+    name: catalogMarketName(entry),
+    selections: [],
+  })) {
+    const side = outcomeSide(outcome, fixture);
+    if (side === 'home') return fixture.home_name;
+    if (side === 'draw') return 'Draw';
+    if (side === 'away') return fixture.away_name;
+  }
+
+  const text = normalizedMarketText(outcome);
+  if (text === 'yes' || text === 'no') return text === 'yes' ? 'Yes' : 'No';
+  const total = /^(over|under)(?:\s+(\d+(?:\.\d+)?))?$/.exec(text);
+  if (total) {
+    const encodedLine = total[2] == null ? null : Number(total[2]);
+    const outcomeLine = encodedLine != null && Number.isInteger(encodedLine) && encodedLine >= 5
+      ? encodedLine / 10
+      : encodedLine;
+    const value = line ?? outcomeLine;
+    return value == null ? (total[1] === 'over' ? 'Over' : 'Under') : `${total[1] === 'over' ? 'Over' : 'Under'} ${value}`;
+  }
+  return outcome.trim().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ')
+    .replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
+}
+
+/** Normalize one bookmaker's stored fixture-feed prices into classification cards. */
+export function buildOddsPageOneFixtures(
+  fixtures: readonly RawFixture[],
+  bookmaker: Pick<OddAlertsBookmaker, 'name' | 'slug'>,
+  availableBookmakers: readonly OddAlertsBookmaker[],
+  catalog: readonly OddAlertsOddsMarket[],
+  observedAt: string,
+): BookFixture[] {
+  const filters = oddsPageOneMarketFilters(catalog);
+  const included = new Set(filters.map((filter) => String(filter).toLowerCase()));
+  const byKey = new Map<string, OddAlertsOddsMarket>();
+  const byId = new Map<string, OddAlertsOddsMarket>();
+  for (const entry of catalog) {
+    const key = catalogMarketKey(entry);
+    if (key) byKey.set(key.toLowerCase(), entry);
+    const id = entry.market_id ?? entry.id;
+    if (id != null) byId.set(String(id).toLowerCase(), entry);
+  }
+  const rows = bookmakerRowsFromFixtureOdds(
+    fixtures,
+    bookmaker.slug,
+    bookmaker.name,
+    availableBookmakers.map(({ slug, name }) => ({ slug, name })),
+  );
+  const rowsByFixture = new Map<number, typeof rows>();
+  for (const row of rows) {
+    const group = rowsByFixture.get(row.fixture_id) ?? [];
+    group.push(row);
+    rowsByFixture.set(row.fixture_id, group);
+  }
+
+  return fixtures.map((fixture) => {
+    const grouped = new Map<string, { entry: OddAlertsOddsMarket; key: string; prices: Map<string, number | null> }>();
+    for (const row of rowsByFixture.get(fixture.id) ?? []) {
+      const rowKey = row.market_key?.trim() ?? '';
+      const entry = byKey.get(rowKey.toLowerCase()) ?? byId.get(rowKey.toLowerCase());
+      if (!entry || !isPageOneMarket(entry)) continue;
+      const identity = catalogMarketKey(entry) ?? String(entry.market_id ?? entry.id ?? rowKey);
+      const filterId = String(entry.market_id ?? entry.id ?? identity).toLowerCase();
+      if (!included.has(filterId) && !included.has(identity.toLowerCase())) continue;
+      const line = marketLine(entry, identity);
+      const outcome = displayOutcome(row.outcome ?? '', entry, identity, fixture, line);
+      if (!outcome) continue;
+
+      const market = grouped.get(identity) ?? { entry, key: identity, prices: new Map<string, number | null>() };
+      const existing = market.prices.get(outcome);
+      market.prices.set(outcome, existing === undefined || existing === row.odds ? row.odds : null);
+      grouped.set(identity, market);
+    }
+
+    const markets: BookMarket[] = [...grouped.values()].map(({ entry, key, prices }) => ({
+      id: key,
+      name: catalogMarketName(entry),
+      line: marketLine(entry, key),
+      selections: [...prices].map(([name, odds]) => ({ name, odds, open: odds != null })),
+    }));
+    const resultMarket = markets.find((market) =>
+      isFullTimeResult(market) && isThreeWayMarket(market),
+    );
+    const priceFor = (side: 'home' | 'draw' | 'away', name: string): Price => {
+      const selection = resultMarket?.selections.find((item) => outcomeSide(item.name, fixture) === side);
+      return { name, odds: selection?.odds ?? null, open: selection?.open ?? false };
+    };
+    const kickoff = Number.isFinite(fixture.unix) && fixture.unix > 0
+      ? new Date(fixture.unix * 1_000).toISOString()
+      : fixture.date;
+    return {
+      id: String(fixture.id),
+      bookmaker: bookmaker.name,
+      name: `${fixture.home_name} vs ${fixture.away_name}`,
+      country: fixture.competition_country,
+      competition: fixture.competition_name,
+      kickoff,
+      observedAt,
+      home: priceFor('home', fixture.home_name),
+      draw: priceFor('draw', 'Draw'),
+      away: priceFor('away', fixture.away_name),
+      markets,
+    };
+  });
+}
+
+function modelProbabilityForSelection(
+  fixture: BookFixture,
+  market: BookMarket,
+  selectionName: string,
+  model: ModelProbs,
+): number | null {
+  const text = normalizedMarketText(`${market.id} ${market.name}`);
+  const selection = normalizedMarketText(selectionName);
+  const side = normalizeTeam(selectionName) === normalizeTeam(fixture.home.name) || selection === 'home'
+    ? 'home'
+    : normalizeTeam(selectionName) === normalizeTeam(fixture.away.name) || selection === 'away'
+      ? 'away'
+      : selection === 'draw' || selection === 'x'
+        ? 'draw'
+        : null;
+  if (isFullTimeResult(market) && side) return model[side];
+
+  if (/\b(?:btts|both teams to score)\b/.test(text)) {
+    if (selection === 'yes') return model.btts ?? null;
+    if (selection === 'no') return model.btts == null ? null : 1 - model.btts;
+  }
+
+  if (/\btotal goals?\b|\bgoals? (?:over|under)\b|\bover\s*\/?\s*under\b/.test(text)) {
+    const line = market.line;
+    const key = line === 0.5 ? 'over05'
+      : line === 1.5 ? 'over15'
+        : line === 2.5 ? 'over25'
+          : line === 3.5 ? 'over35'
+            : null;
+    const over = /^over(?:\s|$)/.test(selection);
+    const under = /^under(?:\s|$)/.test(selection);
+    if (!key || (!over && !under) || model[key] == null) return null;
+    return over ? model[key] : 1 - model[key]!;
+  }
+  return null;
+}
+
+export function buildOddsPageOneAnalysis(
+  fixture: BookFixture,
+  model: ModelProbs | null,
+): { teams: OpinionSelection[]; markets: { title: string; selections: OpinionSelection[] }[] } {
+  const teams: OpinionSelection[] = [
+    { name: fixture.home.name, price: fixture.home, probability: model?.home ?? null },
+    { name: fixture.away.name, price: fixture.away, probability: model?.away ?? null },
+  ];
+  const markets = fixture.markets
+    .filter((market) => isThreeWayMarket(market) || opposingPairs(market).length > 0)
+    .map((market) => ({
+      title: market.line == null || market.name.includes(String(market.line))
+        ? market.name
+        : `${market.name} / ${market.line}`,
+      selections: market.selections.map((selection) => ({
+        name: selection.name,
+        price: selection,
+        probability: model ? modelProbabilityForSelection(fixture, market, selection.name, model) : null,
+      })),
+    }));
+  return { teams, markets };
+}
+
+const MAX_HOLLYWOOD_PRESENCE_AGE_MS = 5 * 60_000;
+
+/** Only show a Hollywood tick for a matched fixture seen in a recent crawl. */
+export function confirmedHollywoodFixtureIds(
+  fixtures: readonly RawFixture[],
+  currentEvents: readonly HwEventRow[],
+  now = Date.now(),
+): Set<number> {
+  const recentEvents = currentEvents.filter((event) => {
+    if (event.removed_at != null) return false;
+    const seenAt = Date.parse(event.last_seen);
+    return Number.isFinite(seenAt) && seenAt <= now + 5 * 60_000
+      && now - seenAt <= MAX_HOLLYWOOD_PRESENCE_AGE_MS;
+  });
+  const keys: (FixtureKey & { fixtureId: number })[] = fixtures.map((fixture) => ({
+    homeName: fixture.home_name,
+    awayName: fixture.away_name,
+    kickoffUnix: fixture.unix,
+    country: fixture.competition_country,
+    league: fixture.competition_name,
+    fixtureId: fixture.id,
+  }));
+  const snapshot = snapshotFromEventRows([...recentEvents]);
+  const pairs = pairFixturesToEvents(keys, snapshot.events);
+  return new Set(pairs.flatMap(({ fixture }) =>
+    typeof fixture.fixtureId === 'number' ? [fixture.fixtureId] : [],
+  ));
 }
 
 export function buildPageOneAnalyses(fixtures: readonly BookFixture[], events: readonly HbEvent[], fusionRows: readonly FusionRow[], marketRows: readonly MarketRow[]) {

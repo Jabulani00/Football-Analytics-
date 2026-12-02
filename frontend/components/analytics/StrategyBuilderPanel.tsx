@@ -17,7 +17,18 @@ import PageControls, { PAGE_SIZE } from '@/components/shared/PageControls';
 import { useLiveCompetitionFeed, type LiveCompetition } from '@/hooks/useLiveCompetitions';
 import { useLiveFixtures } from '@/hooks/useLiveFixtures';
 import { useSavedBuilderStrategies } from '@/hooks/useSavedBuilderStrategies';
-import { detectKind, fetchAllCompetitions, fetchAllFixturesBetween, fetchSeasonStandings, seasonWindowUnix, type Fixture, type RawFixture } from '@/services/oddAlerts';
+import {
+  detectKind,
+  fetchAllCompetitions,
+  fetchAllFixturesBetween,
+  fetchBookmakers,
+  fetchOddsMarkets,
+  fetchSeasonStandings,
+  seasonWindowUnix,
+  type Fixture,
+  type RawFixture,
+} from '@/services/oddAlerts';
+import { oddsPageOneMarketFilters } from '@/services/oddsPageOne';
 import { TARGET_MARKETS, backtestTeam, targetMarket, type BacktestResult, type BacktestScope, type TargetMarket } from '@/utils/strategyBacktest';
 import { clientStaleTime } from '@/services/oddAlertsCachePolicy';
 import { buildLeagueStatsLive } from '@/services/statsBuilder';
@@ -218,11 +229,46 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
   onToggleLeg: (leg: BetSlipLeg) => void;
 }) {
   const [oddsPage, setOddsPage] = useState<OddsPage | null>(null);
+  const [pageOneBookmakerId, setPageOneBookmakerId] = useState<number | null>(null);
   const { width } = useWindowDimensions();
   const narrow = width < 720;
   const wide = width >= 1024;
 
-  const feed = useLiveCompetitionFeed(3);
+  const pageOneBookmakers = useQuery({
+    queryKey: ['odds-page-one', 'bookmakers'],
+    queryFn: ({ signal }) => fetchBookmakers(signal),
+    enabled: oddsPage === 'page1',
+    staleTime: 10 * 60_000,
+  });
+  const pageOneMarketCatalog = useQuery({
+    queryKey: ['odds-page-one', 'markets'],
+    queryFn: ({ signal }) => fetchOddsMarkets(signal),
+    enabled: oddsPage === 'page1',
+    staleTime: 10 * 60_000,
+  });
+  const selectedPageOneBookmaker =
+    pageOneBookmakers.data?.find((bookmaker) => bookmaker.id === pageOneBookmakerId)
+    ?? pageOneBookmakers.data?.[0]
+    ?? null;
+  const pageOneMarketIds = useMemo(
+    () => oddsPageOneMarketFilters(pageOneMarketCatalog.data ?? []),
+    [pageOneMarketCatalog.data],
+  );
+  const pageOneFeedReady = oddsPage === 'page1'
+    && selectedPageOneBookmaker != null
+    && selectedPageOneBookmaker.slug.trim().length > 0
+    && pageOneMarketCatalog.data != null
+    && pageOneMarketIds.length > 0;
+  const feed = useLiveCompetitionFeed(3, {
+    enabled: oddsPage !== 'page1' || pageOneFeedReady,
+    odds: pageOneFeedReady && selectedPageOneBookmaker
+      ? {
+          bookmakerSlug: selectedPageOneBookmaker.slug,
+          markets: pageOneMarketIds,
+          oddsType: 'closing',
+        }
+      : undefined,
+  });
   // The catalogue (shared with the API Monitor, so no extra fetch) tells us which
   // leagues have a season in progress, beyond those with fixtures in the next few days.
   const catalogue = useQuery({
@@ -712,9 +758,24 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
                 <Text style={styles.oddsBackText}>Back to Strategy Builder</Text>
               </Pressable>
             </View>
-            <HollywoodFusionBrowser live={live} />
+            {oddsPage === 'page2' ? <HollywoodFusionBrowser live={live} /> : null}
             {oddsPage === 'page1'
-              ? <OddsPageOne live={live} onAddLeg={onToggleLeg} selectedLegs={selectedLegs} />
+              ? <OddsPageOne
+                  feed={feed}
+                  feedReady={pageOneFeedReady}
+                  bookmaker={selectedPageOneBookmaker}
+                  bookmakers={pageOneBookmakers.data ?? []}
+                  marketCatalog={pageOneMarketCatalog.data ?? []}
+                  bookmakerLoading={pageOneBookmakers.isPending}
+                  marketsLoading={pageOneMarketCatalog.isPending}
+                  bookmakerError={pageOneBookmakers.error instanceof Error
+                    ? pageOneBookmakers.error.message
+                    : pageOneBookmakers.error ? String(pageOneBookmakers.error) : null}
+                  marketsError={pageOneMarketCatalog.error instanceof Error
+                    ? pageOneMarketCatalog.error.message
+                    : pageOneMarketCatalog.error ? String(pageOneMarketCatalog.error) : null}
+                  onSelectBookmaker={setPageOneBookmakerId}
+                />
               : <OddsFusionPanel live={live} onAddLeg={onToggleLeg} selectedLegs={selectedLegs} />}
           </ScrollView>
         </View>

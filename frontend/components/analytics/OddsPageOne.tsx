@@ -1,12 +1,22 @@
 import { useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { useQuery } from '@tanstack/react-query';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import BookmakerFixtures from '@/components/analytics/BookmakerFixtures';
 import FilterDropdown from '@/components/shared/FilterDropdown';
-import type { HollywoodPopularOddsState } from '@/hooks/useHollywoodPopularOdds';
-import { hollywoodFixture } from '@/services/bookmakerFixtures';
-import { fetchEventDetail } from '@/services/hollywoodbets';
-import { assessMarketOpinion, buildPageOneAnalyses, type OpinionSelection } from '@/services/oddsPageOne';
-import type { BetSlipLeg } from '@/types/analytics';
+import type { LiveCompetitionFeed } from '@/hooks/useLiveCompetitions';
+import { huntStoreFromEnv } from '@/services/huntStore';
+import type { OddAlertsBookmaker, OddAlertsOddsMarket } from '@/services/oddAlerts';
+import {
+  assessMarketOpinion,
+  buildOddsPageOneAnalysis,
+  buildOddsPageOneFixtures,
+  confirmedHollywoodFixtureIds,
+  oddsPageOneMarketFilters,
+  parseOddAlertsModelProbability,
+  type OpinionSelection,
+  type ParsedOddAlertsModelProbability,
+} from '@/services/oddsPageOne';
+import type { BookFixture } from '@/services/bookmakerClassification';
 import { fonts, spacing, theme } from '@/styles/theme';
 
 type MarketView = 'all' | 'three_way' | 'opposing';
@@ -18,6 +28,10 @@ const STATUS = {
   model_tie: 'MM probabilities are tied - no agreement conclusion',
   unavailable: 'Unavailable - all compared prices must be open and valid',
 };
+const time = (value: string | null) => value && Number.isFinite(Date.parse(value))
+  ? new Date(value).toLocaleString()
+  : 'Time unavailable';
+
 function Opinion({ title, selections, teamPair = false }: {
   title: string; selections: OpinionSelection[]; teamPair?: boolean;
 }) {
@@ -27,7 +41,7 @@ function Opinion({ title, selections, teamPair = false }: {
   return <View style={styles.analysis}>
     <Text style={styles.heading}>{title}</Text>
     {selections.map(s => <Text style={styles.text} key={s.name}>
-      {s.name}: website {s.price.odds ?? 'unavailable'}{!s.price.open ? ' (closed)' : ''}; MM {s.probability != null && Number.isFinite(s.probability)
+      {s.name}: website {s.price.odds == null ? 'unavailable' : `${s.price.odds}${!s.price.open ? ' (closed)' : ''}`}; MM {s.probability != null && Number.isFinite(s.probability)
         && s.probability >= 0 && s.probability <= 1 ? `${(s.probability * 100).toFixed(2)}%` : 'unavailable'}
     </Text>)}
     {result.bookOrder.length > 0 ? <Text style={styles.text}>
@@ -43,26 +57,133 @@ function Opinion({ title, selections, teamPair = false }: {
   </View>;
 }
 
-export default function OddsPageOne({ live, selectedLegs, onAddLeg }: {
-  live: HollywoodPopularOddsState; selectedLegs: readonly BetSlipLeg[]; onAddLeg: (leg: BetSlipLeg) => void;
+function modelStatusMessage(parsed: ParsedOddAlertsModelProbability | undefined): string {
+  if (!parsed) return 'OddAlerts model probability was not included in this fixture row.';
+  if (parsed.state === 'missing_probability') return 'OddAlerts returned no probability payload for this fixture.';
+  if (parsed.state === 'invalid_probability') return 'OddAlerts probabilities are invalid or incomplete for Home, Draw, or Away.';
+  return parsed.unavailableMarkets.length
+    ? `Valid Home/Draw/Away probabilities loaded. Model markets unavailable: ${parsed.unavailableMarkets.join(', ')}.`
+    : 'Valid OddAlerts Home/Draw/Away probabilities loaded.';
+}
+
+export default function OddsPageOne({
+  feed,
+  feedReady,
+  bookmaker,
+  bookmakers,
+  marketCatalog,
+  bookmakerLoading,
+  marketsLoading,
+  bookmakerError,
+  marketsError,
+  onSelectBookmaker,
+}: {
+  feed: LiveCompetitionFeed;
+  feedReady: boolean;
+  bookmaker: OddAlertsBookmaker | null;
+  bookmakers: readonly OddAlertsBookmaker[];
+  marketCatalog: readonly OddAlertsOddsMarket[];
+  bookmakerLoading: boolean;
+  marketsLoading: boolean;
+  bookmakerError: string | null;
+  marketsError: string | null;
+  onSelectBookmaker: (id: number | null) => void;
 }) {
   const [marketView, setMarketView] = useState<MarketView>('all');
   const [agreement, setAgreement] = useState('');
-  const context = live.tournamentId != null && live.categoryId != null
-    ? { tournamentId: live.tournamentId, tournamentName: live.source?.tournamentName ?? '', countryId: live.categoryId } : undefined;
-  const fixtures = useMemo(() => live.events.map(event => hollywoodFixture(event, live.observedAt,
-    live.tournamentId != null && live.categoryId != null ? { tournamentId: live.tournamentId,
-      tournamentName: live.source?.tournamentName ?? event.tournament, countryId: live.categoryId } : undefined)),
-  [live.events, live.observedAt, live.tournamentId, live.categoryId, live.source?.tournamentName]);
-  const analyses = useMemo(() => buildPageOneAnalyses(fixtures, live.events, live.rows, live.marketRows),
-    [fixtures, live.events, live.rows, live.marketRows]);
-  const lookupStatuses = [...live.modelLookupStatuses.values()];
-  const availableModelCount = lookupStatuses.filter(status => status.state === 'available').length;
-  const pendingModelCount = lookupStatuses.filter(status =>
-    status.state === 'pending' || status.state === 'queued' || status.state === 'loading').length;
-  const filtered = fixtures.filter(f => !agreement || assessMarketOpinion(analyses.get(f.id)?.teams ?? []).status === agreement);
+  const marketFilterCount = useMemo(
+    () => oddsPageOneMarketFilters(marketCatalog).length,
+    [marketCatalog],
+  );
+  const fixtures = useMemo<BookFixture[]>(() => feedReady && bookmaker
+    ? buildOddsPageOneFixtures(feed.fixtures, bookmaker, bookmakers, marketCatalog, feed.fetchedAt ?? '')
+    : [],
+  [feedReady, bookmaker, bookmakers, marketCatalog, feed.fixtures, feed.fetchedAt]);
+  const modelResults = useMemo(() => {
+    const result = new Map<number, ParsedOddAlertsModelProbability>();
+    for (const fixture of feed.fixtures) {
+      result.set(fixture.id, parseOddAlertsModelProbability(fixture.probability));
+    }
+    return result;
+  }, [feed.fixtures]);
+  const analyses = useMemo(() => new Map(fixtures.map((fixture) => {
+    const parsed = modelResults.get(Number(fixture.id));
+    return [
+      fixture.id,
+      buildOddsPageOneAnalysis(fixture, parsed?.state === 'available' ? parsed.model : null),
+    ] as const;
+  })), [fixtures, modelResults]);
+  const availableModelCount = [...modelResults.values()]
+    .filter((result) => result.state === 'available').length;
+  const filtered = fixtures.filter((fixture) =>
+    !agreement || assessMarketOpinion(analyses.get(fixture.id)?.teams ?? []).status === agreement,
+  );
+  const listing = useQuery({
+    queryKey: ['odds-page-one', 'hollywood-current-listing'],
+    queryFn: () => huntStoreFromEnv().currentListing({ limit: 20_000 }),
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+  });
+  const nowMinute = Math.floor(Date.now() / 60_000) * 60_000;
+  const hollywoodFixtureIds = useMemo(
+    () => feedReady ? confirmedHollywoodFixtureIds(feed.fixtures, listing.data ?? [], nowMinute) : new Set<number>(),
+    [feedReady, feed.fixtures, listing.data, nowMinute],
+  );
+  const latestHollywoodSeen = listing.data?.reduce<string | null>((latest, event) => {
+    const seenAt = Date.parse(event.last_seen);
+    return Number.isFinite(seenAt) && (latest == null || seenAt > Date.parse(latest))
+      ? event.last_seen
+      : latest;
+  }, null) ?? null;
+
   return <View style={styles.container}>
     <Text accessibilityRole="header" style={styles.title}>Odds Page 1</Text>
+    <Text style={styles.text}>All competitions in the OddAlerts three-day fixture feed. Choose one OddAlerts bookmaker at a time. Prices are that bookmaker&apos;s latest stored closing prices, not guaranteed current website quotes. Feed request started: {feedReady ? feed.fetchedAt ? time(feed.fetchedAt) : feed.loading ? 'In progress' : 'Not yet captured' : 'Not started'}.</Text>
+    <FilterDropdown
+      label="OddAlerts bookmaker"
+      value={bookmaker ? String(bookmaker.id) : ''}
+      options={bookmakers.map((item) => ({ value: String(item.id), label: item.name }))}
+      onChange={(value) => onSelectBookmaker(value ? Number(value) : null)}
+    />
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !feedReady || feed.loading }}
+      disabled={!feedReady || feed.loading}
+      onPress={feed.refresh}
+      style={styles.refreshButton}
+    >
+      <Text style={styles.heading}>{feed.loading ? 'Refreshing OddAlerts closing prices...' : 'Refresh OddAlerts closing prices'}</Text>
+    </Pressable>
+    {bookmakerLoading ? <Text style={styles.text}>Loading OddAlerts bookmaker catalog...</Text> : null}
+    {bookmakerError ? <Text accessibilityRole="alert" style={styles.error}>Could not load OddAlerts bookmakers: {bookmakerError}</Text> : null}
+    {!bookmakerLoading && !bookmakerError && bookmakers.length === 0
+      ? <Text style={styles.text}>No OddAlerts bookmakers are available for this account.</Text>
+      : null}
+    {marketsLoading ? <Text style={styles.text}>Loading OddAlerts betting-market catalog...</Text> : null}
+    {marketsError ? <Text accessibilityRole="alert" style={styles.error}>Could not load OddAlerts betting markets: {marketsError}</Text> : null}
+    {!marketsLoading && !marketsError && marketCatalog.length > 0 && marketFilterCount === 0
+      ? <Text style={styles.text}>No full-time result, BTTS, or total-goals markets were found in the OddAlerts catalog.</Text>
+      : null}
+    <Text style={styles.text}>Hollywood fixture tick: a green tick means the current pulled listing contains a fresh, one-to-one fixture match. No tick is not proof that Hollywood does not offer the fixture.</Text>
+    {listing.isError ? <Text accessibilityRole="alert" style={styles.text}>Hollywood pulled-fixture listing is unavailable; no presence tick can be confirmed.</Text>
+      : latestHollywoodSeen ? <Text style={styles.text}>Latest Hollywood listing sighting: {time(latestHollywoodSeen)}.</Text>
+        : listing.isPending ? <Text style={styles.text}>Checking the Hollywood pulled-fixture listing...</Text>
+          : <Text style={styles.text}>No recent Hollywood pulled-fixture sightings are available to confirm.</Text>}
+    {feedReady && feed.loading ? <View style={styles.loading}>
+      <ActivityIndicator />
+      <Text style={styles.text}>Loading all OddAlerts competition fixtures. Coverage is limited by the 45-page safety cap.</Text>
+    </View> : null}
+    {feedReady && feed.error ? <Text accessibilityRole="alert" style={styles.error}>
+      OddAlerts refresh failed: {feed.error}{feed.fetchedAt ? ' Showing the latest successful cached scan if available.' : ''}
+    </Text> : null}
+    {feedReady && feed.fetchedAt ? <Text style={feed.truncated ? styles.error : styles.text}>
+      {feed.truncated
+        ? `Incomplete OddAlerts scan: fetched ${feed.pagesFetched} of ${feed.totalPages ?? 'at least 45'} pages. Fixtures beyond the page cap are not shown.`
+        : `OddAlerts scan: ${feed.fixtures.length} fixtures across ${feed.pagesFetched} page${feed.pagesFetched === 1 ? '' : 's'}${feed.totalPages == null ? '' : ` (reported ${feed.totalPages})`}.`}
+    </Text> : null}
+    {feedReady && !feed.loading && !feed.error && !feed.fetchedAt
+      ? <Text style={styles.text}>Waiting for the OddAlerts fixture scan to start.</Text>
+      : null}
     <Text style={styles.text}>Website-price classifications and MM (your model) versus bookmaker choices. Home/away categories exclude the draw. Bookie T1 is the shorter-priced team; MM T1 has the higher model probability.</Text>
     <Text style={styles.text}>The 0.30 preference rule is separate from the small/big gap boundary. A shorter price still defines Bookie T1 when the gap is below 0.30, but there is no preferred choice. Three-way markets compare the two shortest prices for preference and include the draw in agreement. Disagreement is a difference of opinion, not proof of value.</Text>
     <View style={styles.controls}>
@@ -74,30 +195,31 @@ export default function OddsPageOne({ live, selectedLegs, onAddLeg }: {
           { value: 'no_model', label: 'MM unavailable' }, { value: 'model_tie', label: 'MM tied' }, { value: 'unavailable', label: 'Prices unavailable' }]} />
     </View>
     <Text style={styles.text}>{filtered.length} of {fixtures.length} fixtures match the comparison filter. Additional classification filters apply below.</Text>
-    {fixtures.length > 0 ? <Text style={styles.text}>
-      OddAlerts MM coverage: {availableModelCount} of {fixtures.length} fixtures have valid 1X2 probabilities
-      {pendingModelCount > 0 ? ` · ${pendingModelCount} lookups pending` : ''}.
+    {feedReady && feed.fetchedAt && fixtures.length > 0 ? <Text style={styles.text}>
+      OddAlerts MM coverage: {availableModelCount} of {fixtures.length} fixtures have valid 1X2 probabilities.
     </Text> : null}
-    <BookmakerFixtures key={`${live.categoryId}-${live.tournamentId}`} fixtures={filtered} selectedLegs={selectedLegs} onToggleLeg={onAddLeg} showLocationFilters={false}
+    <BookmakerFixtures key={bookmaker?.id ?? 'no-bookmaker'} fixtures={filtered} showLocationFilters={false}
+      readOnlyPrices observationLabel="OddAlerts feed request started"
       marketView={marketView}
       renderFixtureAnalysis={fixture => {
         const analysis = analyses.get(fixture.id);
-        const modelStatus = live.modelLookupStatuses.get(Number(fixture.id));
+        const modelStatus = modelStatusMessage(modelResults.get(Number(fixture.id)));
+        const hasHollywoodMatch = hollywoodFixtureIds.has(Number(fixture.id));
         return analysis ? <>
-          <Text style={styles.text}>
-            OddAlerts MM status: {modelStatus?.message ?? 'Lookup has not started.'}
+          <Text style={hasHollywoodMatch ? styles.hollywoodConfirmed : styles.text}>
+            {listing.isError
+              ? 'Hollywood presence not confirmed - the pulled-fixture listing is unavailable.'
+              : listing.isPending
+                ? 'Checking the Hollywood pulled-fixture listing...'
+              : hasHollywoodMatch
+                ? '✓ Confirmed in the fresh Hollywood pulled-fixture listing.'
+                : 'No fresh Hollywood pulled-fixture match confirmed.'}
           </Text>
+          <Text style={styles.text}>OddAlerts MM status: {modelStatus}</Text>
           <Opinion title="Home/away MM and Bookie T1/T2" selections={analysis.teams} teamPair />
           {analysis.markets.filter(m => marketView === 'all' || (marketView === 'three_way' ? m.selections.length === 3 : m.selections.length === 2))
             .map(m => <Opinion key={m.title} title={m.title} selections={m.selections} />)}
         </> : null;
-      }}
-      loadMarkets={async id => {
-        const event = await fetchEventDetail(Number(id));
-        if (!event || String(event.id) !== id) throw new Error('This fixture is no longer offered by Hollywoodbets.');
-        const original = fixtures.find(f => f.id === id);
-        if (!original || event.startTime !== original.kickoff) throw new Error('Fixture kickoff changed. Refresh prices before opening markets.');
-        return hollywoodFixture(event, new Date().toISOString(), context);
       }} />
   </View>;
 }
@@ -108,4 +230,8 @@ const styles = StyleSheet.create({
   text: { color: theme.textMuted, fontFamily: fonts.body, fontSize: 12, lineHeight: 20 },
   analysis: { gap: spacing.xs, paddingVertical: spacing.sm, borderTopWidth: 1, borderColor: theme.border },
   agree: { color: theme.accentGreen },
+  error: { color: theme.loss, fontFamily: fonts.body, fontSize: 12, lineHeight: 20 },
+  hollywoodConfirmed: { color: theme.accentGreen, fontFamily: fonts.bodySemiBold, fontSize: 12, lineHeight: 20 },
+  loading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  refreshButton: { alignSelf: 'flex-start', paddingVertical: spacing.xs },
 });
