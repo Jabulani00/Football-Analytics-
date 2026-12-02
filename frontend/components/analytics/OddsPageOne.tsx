@@ -5,12 +5,14 @@ import BookmakerFixtures from '@/components/analytics/BookmakerFixtures';
 import FilterDropdown from '@/components/shared/FilterDropdown';
 import type { LiveCompetitionFeed } from '@/hooks/useLiveCompetitions';
 import { huntStoreFromEnv } from '@/services/huntStore';
+import { fetchBetwayHunt } from '@/services/betwayHunt';
 import type { OddAlertsBookmaker, OddAlertsOddsMarket } from '@/services/oddAlerts';
 import {
   assessMarketOpinion,
   buildOddsPageOneAnalysis,
-  buildOddsPageOneFixtures,
+  buildOddsPageOneFixturesWithFallback,
   confirmedHollywoodFixtureIds,
+  confirmedBetwayFixtureIds,
   filterOddsPageOneFixtures,
   oddsPageOneMarketFilters,
   oddsPageOneLocationOptions,
@@ -100,7 +102,7 @@ export default function OddsPageOne({
     [marketCatalog],
   );
   const fixtures = useMemo<BookFixture[]>(() => feedReady && bookmaker
-    ? buildOddsPageOneFixtures(feed.fixtures, bookmaker, bookmakers, marketCatalog, feed.fetchedAt ?? '')
+    ? buildOddsPageOneFixturesWithFallback(feed.fixtures, bookmaker, bookmakers, marketCatalog, feed.fetchedAt ?? '')
     : [],
   [feedReady, bookmaker, bookmakers, marketCatalog, feed.fixtures, feed.fetchedAt]);
   const allLocations = useMemo(
@@ -144,6 +146,16 @@ export default function OddsPageOne({
     refetchInterval: 60_000,
   });
   const nowMinute = Math.floor(Date.now() / 60_000) * 60_000;
+  const betwayListing = useQuery({
+    queryKey: ['odds-page-one', 'betway-current-listing'],
+    queryFn: () => fetchBetwayHunt(),
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+  });
+  const betwayFixtureIds = useMemo(
+    () => feedReady ? confirmedBetwayFixtureIds(feed.fixtures, betwayListing.data?.currentEvents ?? [], nowMinute) : new Set<number>(),
+    [feedReady, feed.fixtures, betwayListing.data, nowMinute],
+  );
   const hollywoodFixtureIds = useMemo(
     () => feedReady ? confirmedHollywoodFixtureIds(feed.fixtures, listing.data ?? [], nowMinute) : new Set<number>(),
     [feedReady, feed.fixtures, listing.data, nowMinute],
@@ -157,7 +169,7 @@ export default function OddsPageOne({
 
   return <View style={styles.container}>
     <Text accessibilityRole="header" style={styles.title}>Odds Page 1</Text>
-    <Text style={styles.text}>All competitions in the OddAlerts three-day fixture feed. Choose one OddAlerts bookmaker at a time. Prices are that bookmaker&apos;s latest stored closing prices, not guaranteed current website quotes. Feed request started: {feedReady ? feed.fetchedAt ? time(feed.fetchedAt) : feed.loading ? 'In progress' : 'Not yet captured' : 'Not started'}.</Text>
+    <Text style={styles.text}>All competitions in the OddAlerts three-day fixture feed. Choose your preferred OddAlerts bookmaker. If it has no supported prices for a fixture, another available bookmaker is used in alphabetical slug order. Each fixture uses one bookmaker throughout, shown on its card. Prices are stored closing prices, not guaranteed current website quotes. Feed request started: {feedReady ? feed.fetchedAt ? time(feed.fetchedAt) : feed.loading ? 'In progress' : 'Not yet captured' : 'Not started'}.</Text>
     <FilterDropdown
       label="OddAlerts bookmaker"
       value={bookmaker ? String(bookmaker.id) : ''}
@@ -209,6 +221,7 @@ export default function OddsPageOne({
       ? <Text style={styles.text}>No full-time result, BTTS, or total-goals markets were found in the OddAlerts catalog.</Text>
       : null}
     <Text style={styles.text}>Hollywood fixture tick: a green tick means the current pulled listing contains a fresh, one-to-one fixture match. No tick is not proof that Hollywood does not offer the fixture.</Text>
+    <Text style={styles.text}>Betway is checked independently for every OddAlerts fixture, including fixtures without a Hollywood match. A tick confirms listing presence, not open markets or executable odds. Betway sightings expire after 20 minutes.</Text>
     {listing.isError ? <Text accessibilityRole="alert" style={styles.text}>Hollywood pulled-fixture listing is unavailable; no presence tick can be confirmed.</Text>
       : latestHollywoodSeen ? <Text style={styles.text}>Latest Hollywood listing sighting: {time(latestHollywoodSeen)}.</Text>
         : listing.isPending ? <Text style={styles.text}>Checking the Hollywood pulled-fixture listing...</Text>
@@ -250,6 +263,17 @@ export default function OddsPageOne({
         const modelStatus = modelStatusMessage(modelResults.get(Number(fixture.id)));
         const hasHollywoodMatch = hollywoodFixtureIds.has(Number(fixture.id));
         return analysis ? <>
+          <Text style={styles.text}>{fixture.bookmaker !== bookmaker?.name
+            ? `Fallback odds source: ${fixture.bookmaker}. ${bookmaker?.name ?? 'Preferred bookmaker'} has no supported prices for this fixture.`
+            : fixture.markets.some(market => market.selections.some(selection => selection.open && selection.odds != null))
+              ? `Odds source: ${fixture.bookmaker} (preferred).`
+              : 'No supported prices available from the OddAlerts bookmakers checked. Fixture retained.'}</Text>
+          <Text style={!betwayListing.isError && !betwayListing.isPending && betwayFixtureIds.has(Number(fixture.id)) ? styles.hollywoodConfirmed : styles.text}>
+            {betwayListing.isError ? 'Betway presence unavailable - listing could not be loaded.'
+              : betwayListing.isPending ? 'Checking the Betway pulled-fixture listing...'
+                : betwayFixtureIds.has(Number(fixture.id)) ? '✓ Betway - confirmed in the fresh pulled-fixture listing.'
+                  : 'Betway - no fresh fixture match confirmed.'}
+          </Text>
           <Text style={hasHollywoodMatch ? styles.hollywoodConfirmed : styles.text}>
             {listing.isError
               ? 'Hollywood presence not confirmed - the pulled-fixture listing is unavailable.'

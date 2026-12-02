@@ -3,7 +3,10 @@ import {
   assessMarketOpinion,
   buildOddsPageOneAnalysis,
   buildOddsPageOneFixtures,
+  buildOddsPageOneFixturesWithFallback,
+  oddsPageOneBookmakerSlugs,
   confirmedHollywoodFixtureIds,
+  confirmedBetwayFixtureIds,
   filterOddsPageOneFixtures,
   oddsPageOneMarketFilters,
   oddsPageOneLocationOptions,
@@ -11,6 +14,7 @@ import {
   type OpinionSelection,
 } from '../services/oddsPageOne';
 import type { HwEventRow } from '../services/hollywoodHunt';
+import type { BetwayEvent } from '../services/betwayHunt';
 import type { OddAlertsBookmaker, OddAlertsOddsMarket, RawFixture } from '../services/oddAlerts';
 const s = (name: string, odds: number, probability: number | null, open = true): OpinionSelection => ({ name, price: { name, odds, open }, probability });
 const parsedProbability = parseOddAlertsModelProbability({
@@ -130,6 +134,42 @@ assert.equal(pageOneFixtures[0].bookmaker, 'Betway');
 assert.equal(pageOneFixtures[0].home.odds, 2.2);
 assert.equal(pageOneFixtures[0].away.odds, 3.4);
 assert.equal(pageOneFixtures[0].markets.length, 3);
+const books = [bookmaker, otherBookmaker];
+const fallback = (fixture: RawFixture, available = books) => buildOddsPageOneFixturesWithFallback(
+  [fixture], bookmaker, available, catalog, '2026-11-23T12:00:00.000Z',
+)[0];
+assert.equal(oddsPageOneBookmakerSlugs([...books, bookmaker]), 'betway,pinnacle');
+assert.equal(oddsPageOneBookmakerSlugs([...books].reverse()), 'betway,pinnacle');
+assert.equal(fallback(rawFixture).bookmaker, 'Betway');
+assert.equal(fallback(rawFixture).home.odds, 2.2);
+const onlyPinnacle = { ...rawFixture, odds: { pinnacle: { ft_result: { home: 2, draw: 3.5, away: 3.6 } } } };
+assert.equal(fallback(onlyPinnacle).bookmaker, 'Pinnacle');
+assert.equal(fallback(onlyPinnacle).home.odds, 2);
+assert.equal(fallback(onlyPinnacle).markets.length, 1);
+assert.equal(fallback({ ...rawFixture, odds: {} }).bookmaker, 'Betway');
+assert.equal(fallback({ ...rawFixture, odds: {} }).markets.length, 0);
+assert.equal(fallback({ ...rawFixture, odds: { ft_result: { home: 2, draw: 3, away: 4 } } }).markets.length, 0);
+const partial = fallback({ ...rawFixture, odds: {
+  betway: { ft_result: { home: 2.2 } },
+  pinnacle: { ft_result: { home: 2, draw: 3.5, away: 3.6 } },
+} });
+assert.equal(partial.bookmaker, 'Betway');
+assert.equal(partial.away.odds, null, 'Never fill missing outcomes with another bookmaker');
+assert.equal(fallback({ ...rawFixture, odds: {
+  betway: { ft_result: { home: 0, draw: 'invalid', away: -1 } },
+  pinnacle: { ft_result: { home: 2, draw: 3.5, away: 3.6 } },
+} }).bookmaker, 'Pinnacle');
+assert.equal(fallback({ ...rawFixture, odds: {
+  ft_result: { pinnacle: { home: 2, draw: 3.5, away: 3.6 } },
+} }).bookmaker, 'Pinnacle');
+assert.equal(fallback(onlyPinnacle, [bookmaker]).markets.length, 0);
+const multi = buildOddsPageOneFixturesWithFallback(
+  [rawFixture, { ...onlyPinnacle, id: 102 }, { ...rawFixture, id: 103, odds: {} }],
+  bookmaker, books, catalog, '2026-11-23T12:00:00.000Z',
+);
+assert.deepEqual(multi.map(fixture => fixture.id), ['101', '102', '103']);
+assert.deepEqual(multi.map(fixture => fixture.bookmaker), ['Betway', 'Pinnacle', 'Betway']);
+console.log('Odds Page 1 fallback tests passed: preferred source, fallback, partial/invalid/absent prices, attribution, order and stable request scope');
 const sameCountryOtherCompetition = { ...pageOneFixtures[0], id: '102', competition: 'Cup' };
 const sameCompetitionOtherCountry = { ...pageOneFixtures[0], id: '103', country: 'England' };
 const locationFixtures = [pageOneFixtures[0], sameCountryOtherCompetition, sameCompetitionOtherCountry];
@@ -178,10 +218,35 @@ const currentHollywoodEvent: HwEventRow = {
   removed_at: null,
 };
 const listingCheckTime = Date.parse('2026-11-23T12:05:00.000Z');
+const betwayEvent: BetwayEvent = {
+  provider_event_id: 'bw-501', home_team: 'Alpha FC', away_team: 'Beta FC',
+  competition: 'Premier League, South Africa', start_time: new Date(kickoff).toISOString(),
+  fixture_status: 'active', lifecycle_state: 'active', odds_home: null, odds_draw: null,
+  odds_away: null, market_open: false, market_suspended: false, missing_count: 0,
+  missing_since: null, last_seen_at: '2026-11-23T12:00:00.000Z', removed_at: null,
+  updated_at: '2026-11-23T12:00:00.000Z', markets: [],
+};
+assert.deepEqual([...confirmedBetwayFixtureIds([rawFixture], [betwayEvent], listingCheckTime)], [101]);
+for (const change of [
+  { removed_at: '2026-11-23T12:01:00.000Z' },
+  { last_seen_at: '2026-11-23T11:00:00.000Z' },
+  { lifecycle_state: 'pending_removal' as const },
+  { home_team: 'Alpha FC U19' },
+  { competition: 'Premier League, England' },
+  { start_time: new Date(kickoff + 24 * 60 * 60 * 1000).toISOString() },
+]) {
+  assert.equal(confirmedBetwayFixtureIds([rawFixture], [{ ...betwayEvent, ...change }], listingCheckTime).size, 0);
+}
+assert.equal(confirmedBetwayFixtureIds([rawFixture], [betwayEvent, { ...betwayEvent, provider_event_id: 'duplicate' }], listingCheckTime).size, 0);
+assert.equal(confirmedBetwayFixtureIds([rawFixture], [{ ...betwayEvent, fixture_status: 'suspended', lifecycle_state: 'suspended' }], listingCheckTime).size, 1);
 assert.deepEqual(
   [...confirmedHollywoodFixtureIds([rawFixture], [currentHollywoodEvent], listingCheckTime)],
   [101],
 );
+assert.equal(confirmedHollywoodFixtureIds([rawFixture], [currentHollywoodEvent,
+  { ...currentHollywoodEvent, event_id: 502 }], listingCheckTime).size, 0);
+assert.equal(confirmedHollywoodFixtureIds([rawFixture, { ...rawFixture, id: 102 }],
+  [currentHollywoodEvent], listingCheckTime).size, 0);
 assert.equal(
   confirmedHollywoodFixtureIds(
     [rawFixture],

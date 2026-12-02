@@ -28,7 +28,7 @@ import {
   type Fixture,
   type RawFixture,
 } from '@/services/oddAlerts';
-import { oddsPageOneMarketFilters } from '@/services/oddsPageOne';
+import { oddsPageOneBookmakerSlugs, oddsPageOneMarketFilters } from '@/services/oddsPageOne';
 import { TARGET_MARKETS, backtestTeam, targetMarket, type BacktestResult, type BacktestScope, type TargetMarket } from '@/utils/strategyBacktest';
 import { clientStaleTime } from '@/services/oddAlertsCachePolicy';
 import { buildLeagueStatsLive } from '@/services/statsBuilder';
@@ -263,7 +263,7 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
     enabled: oddsPage !== 'page1' || pageOneFeedReady,
     odds: pageOneFeedReady && selectedPageOneBookmaker
       ? {
-          bookmakerSlug: selectedPageOneBookmaker.slug,
+          bookmakerSlug: oddsPageOneBookmakerSlugs(pageOneBookmakers.data ?? []),
           markets: pageOneMarketIds,
           oddsType: 'closing',
         }

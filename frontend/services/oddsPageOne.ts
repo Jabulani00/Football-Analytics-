@@ -10,11 +10,12 @@ import {
 import { BET_TYPE, isMarketOpenStatus, type HbEvent } from './hollywoodTypes';
 import type { FusionRow, MarketRow, ModelProbs } from './hollywoodFusion';
 import type { HwEventRow } from './hollywoodHunt';
-import { pairFixturesToEvents, snapshotFromEventRows } from './hollywoodHunt';
-import type { FixtureKey } from './hollywoodMatch';
-import { normalizeTeam } from './hollywoodMatch';
+import { snapshotFromEventRows } from './hollywoodHunt';
+import type { FixtureKey, MatchableEvent } from './hollywoodMatch';
+import { matchFixtureToEvent, normalizeTeam } from './hollywoodMatch';
 import type { OddAlertsBookmaker, OddAlertsOddsMarket, Probability, RawFixture } from './oddAlerts';
 import { bookmakerRowsFromFixtureOdds } from './pinnacleOdds';
+import type { BetwayEvent } from './betwayHunt';
 
 export type OpinionSelection = { name: string; price: Price; probability: number | null };
 export type MarketOpinion = {
@@ -302,6 +303,65 @@ export function buildOddsPageOneFixtures(
   });
 }
 
+/** Stable request scope: preference changes reuse the same multi-book feed. */
+export function oddsPageOneBookmakerSlugs(bookmakers: readonly OddAlertsBookmaker[]): string {
+  return [...new Set(bookmakers.map(book => book.slug.trim()).filter(Boolean))].sort().join(',');
+}
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value != null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown> : null;
+}
+
+/** Multi-book responses must name their source; never relabel an anonymous board. */
+function attributedFixture(fixture: RawFixture, book: Pick<OddAlertsBookmaker, 'name' | 'slug'>): RawFixture {
+  const key = (value: string) => value.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  const keys = new Set([key(book.slug), key(book.name)]);
+  const find = (value: Record<string, unknown>) => Object.entries(value)
+    .find(([name, payload]) => keys.has(key(name)) && record(payload) != null)?.[1];
+  const root = record(fixture.odds) ?? {};
+  const markets = record(root.markets) ?? record(root.odds) ?? root;
+  const named = find(root) ?? find(markets);
+  if (named) return { ...fixture, odds: { [book.slug]: named } as RawFixture['odds'] };
+  const scoped: Record<string, unknown> = {};
+  for (const [market, value] of Object.entries(markets)) {
+    const source = record(value);
+    const selected = source && find(source);
+    if (selected) scoped[market] = selected;
+  }
+  return { ...fixture, odds: { [book.slug]: { markets: scoped } } as RawFixture['odds'] };
+}
+
+/** Keep the preferred book if any supported price exists; otherwise try books in slug order.
+ * Entire fixture boards move together, so outcomes and markets never mix sources.
+ */
+export function buildOddsPageOneFixturesWithFallback(
+  fixtures: readonly RawFixture[],
+  preferred: Pick<OddAlertsBookmaker, 'name' | 'slug'>,
+  bookmakers: readonly OddAlertsBookmaker[],
+  catalog: readonly OddAlertsOddsMarket[],
+  observedAt: string,
+): BookFixture[] {
+  const books = [preferred, ...bookmakers.filter(book => book.slug !== preferred.slug)
+    .sort((a, b) => a.slug.localeCompare(b.slug))];
+  const result = new Map<string, BookFixture>();
+  let missing = [...fixtures];
+  for (const book of books) {
+    if (!missing.length) break;
+    const boards = buildOddsPageOneFixtures(missing.map(fixture => attributedFixture(fixture, book)),
+      book, bookmakers, catalog, observedAt);
+    const resolved = new Set<string>();
+    for (const board of boards) {
+      const priced = board.markets.some(market => market.selections.some(selection =>
+        selection.open && selection.odds != null && Number.isFinite(selection.odds) && selection.odds >= 1));
+      if (!result.has(board.id) || priced) result.set(board.id, board);
+      if (priced) resolved.add(board.id);
+    }
+    missing = missing.filter(fixture => !resolved.has(String(fixture.id)));
+  }
+  return fixtures.map(fixture => result.get(String(fixture.id))!);
+}
+
 function modelProbabilityForSelection(
   fixture: BookFixture,
   market: BookMarket,
@@ -364,6 +424,47 @@ export function buildOddsPageOneAnalysis(
 
 const MAX_HOLLYWOOD_PRESENCE_AGE_MS = 5 * 60_000;
 
+function uniquelyListedFixtureIds<E extends MatchableEvent>(
+  keys: (FixtureKey & { fixtureId: number })[], events: E[],
+): Set<number> {
+  const candidates = keys.map(fixture => ({
+    fixture, events: events.filter(event => matchFixtureToEvent(fixture, [event]) != null),
+  }));
+  const uses = new Map<E, number>();
+  for (const candidate of candidates) {
+    for (const event of candidate.events) uses.set(event, (uses.get(event) ?? 0) + 1);
+  }
+  return new Set(candidates.filter(candidate => candidate.events.length === 1
+    && uses.get(candidate.events[0]) === 1).map(candidate => candidate.fixture.fixtureId));
+}
+
+/** Presence only: suspended prices do not mean a fixture is absent. */
+export function confirmedBetwayFixtureIds(
+  fixtures: readonly RawFixture[], events: readonly BetwayEvent[], now = Date.now(),
+): Set<number> {
+  const current = events.filter((event) => {
+    const seen = Date.parse(event.last_seen_at);
+    return event.removed_at == null
+      && ['active', 'suspended', 'reopened', 'rescheduled'].includes(event.lifecycle_state)
+      && Date.parse(event.start_time) > now
+      && Number.isFinite(seen) && seen <= now + 5 * 60_000 && now - seen <= 20 * 60_000;
+  }).map((event) => {
+    const parts = event.competition?.split(',').map(part => part.trim()) ?? [];
+    return {
+      name: `${event.home_team} vs ${event.away_team}`,
+      startTime: event.start_time,
+      country: parts.length > 1 ? parts.at(-1) : undefined,
+      tournament: parts[0],
+    };
+  });
+  const keys = fixtures.filter(fixture => Number.isFinite(fixture.unix) && fixture.unix * 1_000 > now).map(fixture => ({
+    homeName: fixture.home_name, awayName: fixture.away_name,
+    kickoffUnix: fixture.unix, country: fixture.competition_country,
+    league: fixture.competition_name, fixtureId: fixture.id,
+  }));
+  return uniquelyListedFixtureIds(keys, current);
+}
+
 /** Only show a Hollywood tick for a matched fixture seen in a recent crawl. */
 export function confirmedHollywoodFixtureIds(
   fixtures: readonly RawFixture[],
@@ -371,12 +472,12 @@ export function confirmedHollywoodFixtureIds(
   now = Date.now(),
 ): Set<number> {
   const recentEvents = currentEvents.filter((event) => {
-    if (event.removed_at != null) return false;
+    if (event.removed_at != null || Date.parse(event.start_time) <= now) return false;
     const seenAt = Date.parse(event.last_seen);
     return Number.isFinite(seenAt) && seenAt <= now + 5 * 60_000
       && now - seenAt <= MAX_HOLLYWOOD_PRESENCE_AGE_MS;
   });
-  const keys: (FixtureKey & { fixtureId: number })[] = fixtures.map((fixture) => ({
+  const keys = fixtures.filter(fixture => Number.isFinite(fixture.unix) && fixture.unix * 1_000 > now).map((fixture) => ({
     homeName: fixture.home_name,
     awayName: fixture.away_name,
     kickoffUnix: fixture.unix,
@@ -385,10 +486,7 @@ export function confirmedHollywoodFixtureIds(
     fixtureId: fixture.id,
   }));
   const snapshot = snapshotFromEventRows([...recentEvents]);
-  const pairs = pairFixturesToEvents(keys, snapshot.events);
-  return new Set(pairs.flatMap(({ fixture }) =>
-    typeof fixture.fixtureId === 'number' ? [fixture.fixtureId] : [],
-  ));
+  return uniquelyListedFixtureIds(keys, snapshot.events);
 }
 
 export function buildPageOneAnalyses(fixtures: readonly BookFixture[], events: readonly HbEvent[], fusionRows: readonly FusionRow[], marketRows: readonly MarketRow[]) {
