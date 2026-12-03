@@ -254,6 +254,21 @@ export type GroupScore = {
   hits: ComponentHit[];
 };
 
+/** Plain-language call tier for the list + open card. */
+export type VerdictTier = 'strong' | 'lean' | 'thin' | 'gated';
+
+export type FixtureVerdict = {
+  tier: VerdictTier;
+  /** One short headline, e.g. "Strong BTTS lean". */
+  headline: string;
+  /** Why it ranks — max ~4 easy bullets. */
+  why: string[];
+  /** What is weak / missing — max ~3. */
+  watch: string[];
+  /** One-line call for the preferred market. */
+  call: string;
+};
+
 export type FixtureMeasurement = {
   market: MeasurementMarket;
   preferredMarket: string;
@@ -274,7 +289,129 @@ export type FixtureMeasurement = {
   strategyLetter: StrategyLetter | null;
   characterMixNote: string | null;
   topMarkets: string[];
+  verdict: FixtureVerdict;
 };
+
+export function verdictTierOf(strengthPct: number, eligible: boolean): VerdictTier {
+  if (!eligible) return 'gated';
+  if (strengthPct >= 65) return 'strong';
+  if (strengthPct >= 45) return 'lean';
+  return 'thin';
+}
+
+export function verdictTone(tier: VerdictTier): string {
+  if (tier === 'strong') return themeAccentGreen();
+  if (tier === 'lean') return themeYellow();
+  if (tier === 'gated') return themeTextFaint();
+  return themeLoss();
+}
+
+/** Lazy theme colours without importing the RN theme into pure tests awkwardly. */
+function themeAccentGreen(): string { return '#059669'; }
+function themeYellow(): string { return '#CA8A04'; }
+function themeLoss(): string { return '#DC2626'; }
+function themeTextFaint(): string { return '#94A3B8'; }
+
+function buildVerdict(opts: {
+  eligible: boolean;
+  strengthPct: number;
+  preferred: string;
+  approach: GoalsApproach;
+  home: SideSnapshot;
+  away: SideSnapshot;
+  groups: GroupScore[];
+  rule1: Rule1Slot[];
+  register: RegisterScore;
+  letter: StrategyLetter | null;
+  mixNote: string | null;
+  homeGate: Eligibility;
+  awayGate: Eligibility;
+}): FixtureVerdict {
+  const { eligible, strengthPct, preferred, approach, home, away, groups, rule1, register, letter, mixNote, homeGate, awayGate } = opts;
+  const tier = verdictTierOf(strengthPct, eligible);
+
+  if (!eligible) {
+    const reasons = [
+      ...homeGate.reasons.map((r) => `Home ${r}`),
+      ...awayGate.reasons.map((r) => `Away ${r}`),
+    ];
+    return {
+      tier: 'gated',
+      headline: 'Gated · Overall MP / Home MP / Away MP',
+      why: [],
+      watch: reasons.length ? reasons.slice(0, 3) : ['Overall MP ≥ 8 · Home MP ≥ 4 · Away MP ≥ 4'],
+      call: `Hold ${preferred} — gate not met`,
+    };
+  }
+
+  const why: string[] = [];
+  const watch: string[] = [];
+
+  const chars = groups.find((g) => g.groupId === 'characters');
+  const lim = groups.find((g) => g.groupId === 'limiting');
+  const enh = groups.find((g) => g.groupId === 'enhancer');
+  const last5 = groups.find((g) => g.groupId === 'last5');
+  const da = groups.find((g) => g.groupId === 'da_power');
+
+  const homeBtts = home.venueBtts;
+  const awayBtts = away.venueBtts;
+  if (homeBtts != null && awayBtts != null) {
+    const bothClear = homeBtts >= BTTS_PROB_FLOOR && awayBtts >= BTTS_PROB_FLOOR;
+    if (bothClear) {
+      why.push(`League / probability · Home BTTS% ${Math.round(homeBtts)} · Away BTTS% ${Math.round(awayBtts)} (≥ ${BTTS_PROB_FLOOR})`);
+    } else if (homeBtts >= BTTS_PROB_FLOOR || awayBtts >= BTTS_PROB_FLOOR) {
+      why.push(`League / probability · one side ≥ ${BTTS_PROB_FLOOR} (Home BTTS% ${Math.round(homeBtts)} · Away BTTS% ${Math.round(awayBtts)})`);
+      watch.push(`League / probability · other side under ${BTTS_PROB_FLOOR} BTTS%`);
+    } else {
+      watch.push(`League / probability · Home BTTS% ${Math.round(homeBtts)} · Away BTTS% ${Math.round(awayBtts)} under ${BTTS_PROB_FLOOR}`);
+    }
+  }
+
+  if (chars && chars.earned > 0) {
+    why.push(mixNote ? `Character mixing · ${mixNote}` : letter ? `Character mixing · Strategy letter ${letter}` : 'Character mixing');
+  } else if (chars) {
+    watch.push('Character mixing · weak vs BTTS');
+  }
+
+  if (lim && lim.earned >= (lim.weight * 0.6)) {
+    why.push(`Limiting stats ↑ · Sc↑ / Conc↑ (${lim.earned}/${lim.weight})`);
+  } else if (lim && lim.hits.some((h) => h.id === 'not_lim_down' && !h.ok)) {
+    watch.push('Limiting stats ↓ · suppressor present');
+  }
+
+  if (da && da.earned > 0) why.push(`DA optimisation · ${da.earned}/${da.weight}`);
+  if (enh && enh.earned > 0) {
+    why.push(`Strategy enhanced · trigger / allowing / Concoction (${enh.earned}/${enh.weight})`);
+  }
+  if (last5 && last5.earned > 0) why.push(`Last 5 / Recent · ${last5.earned}/${last5.weight}`);
+  else if (last5) watch.push('Last 5 / Recent · soft');
+
+  const ruleHits = rule1.filter((s) => s.ok).length;
+  if (ruleHits >= 8) why.push(`Full-time Rule 1 · ${ruleHits}/14`);
+  else if (ruleHits <= 4) watch.push(`Full-time Rule 1 · ${ruleHits}/14`);
+
+  if (register.possible > 0 && register.hits / register.possible >= 0.55) {
+    why.push(`register the Score · ${register.hits}/${register.possible} · goals ${approach === 'up' ? '↑' : '↓'} approach`);
+  }
+
+  const headline =
+    tier === 'strong' ? `Strong · ${preferred}` :
+    tier === 'lean' ? `Lean · ${preferred}` :
+    `Thin · ${preferred}`;
+
+  const call =
+    tier === 'strong' ? `${preferred} · Peg alignment high` :
+    tier === 'lean' ? `${preferred} · Peg lean — check Limiting / Last 5` :
+    `${preferred} · Peg thin`;
+
+  return {
+    tier,
+    headline,
+    why: why.slice(0, 4),
+    watch: watch.slice(0, 3),
+    call,
+  };
+}
 
 export type MeasureFixtureInput = {
   homeName: string;
@@ -1031,6 +1168,28 @@ export function measureFixture(input: MeasureFixtureInput): FixtureMeasurement {
   if ((home.overallBtts ?? 0) >= 55 && (away.overallBtts ?? 0) >= 55) topMarkets.push('Over 2.5');
   if (mix?.band === 'safe') topMarkets.push('BTTS & Over 2.5');
 
+  const characterMixNote = mix
+    ? `BTTS mix ${mix.grade}/${mix.total} · ${mix.band}${mix.note ? ` — ${mix.note}` : ''}`
+    : home.character && away.character
+      ? `${home.character.name} × ${away.character.name}`
+      : null;
+
+  const verdict = buildVerdict({
+    eligible,
+    strengthPct,
+    preferred,
+    approach,
+    home,
+    away,
+    groups,
+    rule1,
+    register,
+    letter,
+    mixNote: characterMixNote,
+    homeGate,
+    awayGate,
+  });
+
   return {
     market,
     preferredMarket: preferred,
@@ -1049,12 +1208,9 @@ export function measureFixture(input: MeasureFixtureInput): FixtureMeasurement {
     max,
     strengthPct,
     strategyLetter: letter,
-    characterMixNote: mix
-      ? `BTTS mix ${mix.grade}/${mix.total} · ${mix.band}${mix.note ? ` — ${mix.note}` : ''}`
-      : home.character && away.character
-        ? `${home.character.name} × ${away.character.name}`
-        : null,
+    characterMixNote,
     topMarkets: [...new Set(topMarkets)].slice(0, 3),
+    verdict,
   };
 }
 

@@ -112,6 +112,8 @@ console.log('\nFT BTTS · full skeleton boards');
   check('da_power can score now', (m.groups.find((g) => g.groupId === 'da_power')?.earned ?? -1) >= 0);
   check('characters group scores', (m.groups.find((g) => g.groupId === 'characters')?.earned ?? 0) > 0);
   check('total > 0 and ≤ max', m.total > 0 && m.total <= m.max, `${m.total}/${m.max}`);
+  check('verdict uses preferred market term', m.verdict.headline.includes('BTTS Yes'));
+  check('verdict why mentions League / probability or Character mixing or Limiting', m.verdict.why.some((w) => /League \/ probability|Character mixing|Limiting stats|Strategy enhanced|Rule 1|register the Score|DA optimisation|Last 5/.test(w)));
 }
 
 console.log('\nGoals ↓ approach flips register note');
