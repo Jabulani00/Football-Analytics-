@@ -25,6 +25,12 @@ import {
   type StatsCharacter,
   type StrategyLetter,
 } from '@/utils/statsCharacters';
+import {
+  STRONG_COMBINED,
+  type Grade,
+  type RomanGrade,
+  type SourceListId,
+} from '@/utils/statsGrading';
 import { teamResultsFromFixtures, type TeamResult } from '@/utils/teamResults';
 import {
   PEG_PRACTICAL_EXAMPLES,
@@ -60,28 +66,66 @@ export type PegGroupId =
   | 'last5'
   | 'half_relation';
 
-/** Stats-grading Roman figures I–VII on the Peg scoreboard. */
-export type PegRoman = 'I' | 'II' | 'III' | 'IV' | 'V' | 'VI' | 'VII';
+/**
+ * Stats-grading Roman figures I–VII on the Peg scoreboard.
+ * These are the Strong combined payroll from Strategy Builder Stats Grading
+ * (STRONG_COMBINED): e.g. Strong I = source 1 · letter A, Strong II = 1 · B (DA).
+ */
+export type PegRoman = RomanGrade;
+
+/** Strong combined identity, e.g. "1·A" (source list · letter). */
+export type PegStrongCombined = `${SourceListId}·${Grade}`;
 
 export type PegGroupDef = {
   id: PegGroupId;
   rank: 1 | 2 | 3 | 4 | 5 | 6 | 7;
-  /** Same ladder as stats grading Roman groups. */
+  /** Strong combined Roman (Stats Grading payroll). */
   roman: PegRoman;
+  /** Source list × letter — same as Strategy Builder combined, e.g. 1·A. */
+  combined: PegStrongCombined;
+  letter: Grade;
+  sourceList: SourceListId;
+  /** True when letter is Double Agent (B / E) — DA on the Strong ladder. */
+  da: boolean;
   label: string;
   short: string;
   note: string;
 };
 
-/** Seven graders — Roman I = 7 pts … VII = 1 pt (system). */
+function pegFromStrong(
+  id: PegGroupId,
+  rank: 1 | 2 | 3 | 4 | 5 | 6 | 7,
+  short: string,
+  label: string,
+  note: string,
+): PegGroupDef {
+  const rule = STRONG_COMBINED[rank - 1];
+  return {
+    id,
+    rank,
+    roman: rule.roman,
+    combined: `${rule.sourceList}·${rule.letter}`,
+    letter: rule.letter,
+    sourceList: rule.sourceList,
+    da: rule.da,
+    short,
+    label,
+    note,
+  };
+}
+
+/**
+ * Seven Peg graders = Stats Grading Strong I–VII payroll.
+ * Points: Roman I = 7 … VII = 1 (system). Some rows are DA (II·B, IV·B), rest non-DA.
+ */
 export const PEG_GROUPS: PegGroupDef[] = [
-  { id: 'league_prob', rank: 1, roman: 'I', short: 'League · prob', label: 'League / probability core', note: 'Home BTTS% (home) and Away BTTS% (away) each clear the 65% floor.' },
-  { id: 'characters', rank: 2, roman: 'II', short: 'Characters', label: 'Characters favour BTTS', note: 'Sc × Conc characters and the BTTS mix / strategy letter.' },
-  { id: 'limiting', rank: 3, roman: 'III', short: 'Limiting', label: 'Limiting stats', note: 'Sc↑ / Conc↑ support BTTS; Sc↓ / FTS↑ / CS↑ suppress it.' },
-  { id: 'da_power', rank: 4, roman: 'IV', short: 'DA · tools', label: 'DA optimisation', note: 'Home/Away · 1H/2H dominance, opposite pairs, colour lean.' },
-  { id: 'enhancer', rank: 5, roman: 'V', short: 'Enhancer', label: 'Strategy enhancer', note: 'Overall BTTS, trigger, allowing, concoction.' },
-  { id: 'last5', rank: 6, roman: 'VI', short: 'Last 5', label: 'Recent · last 5 / last game', note: 'Last-5 and last-game narrative support.' },
-  { id: 'half_relation', rank: 7, roman: 'VII', short: '1H ↔ 2H', label: '1H / 2H relation', note: 'Half BTTS lean + half-dominance relation.' },
+  pegFromStrong('league_prob', 1, 'League · prob', 'League / probability core', 'Strong I · 1·A (non-DA). Home/Away BTTS% clear the 65% floor.'),
+  pegFromStrong('characters', 2, 'Characters', 'Characters favour BTTS', 'Strong II · 1·B (DA). Sc × Conc characters + BTTS mix / strategy letter.'),
+  pegFromStrong('limiting', 3, 'Limiting', 'Limiting stats', 'Strong III · 2·A (non-DA). Sc↑ / Conc↑ support; Sc↓ / FTS↑ / CS↑ suppress.'),
+  pegFromStrong('da_power', 4, 'DA · tools', 'DA optimisation', 'Strong IV · 2·B (DA). Home/Away · 1H/2H dominance, opposites, colour lean.'),
+  pegFromStrong('enhancer', 5, 'Enhancer', 'Strategy enhancer', 'Strong V · 1·C (non-DA). Overall BTTS, trigger, allowing, concoction.'),
+  pegFromStrong('last5', 6, 'Last 5', 'Recent · last 5 / last game', 'Strong VI · 2·C (non-DA). Last-5 and last-game narrative support.'),
+  pegFromStrong('half_relation', 7, '1H ↔ 2H', '1H / 2H relation', 'Strong VII · 3·A (non-DA). Half BTTS lean + half-dominance relation.'),
 ];
 
 export const PEG_ROMAN_BY_RANK: Record<1 | 2 | 3 | 4 | 5 | 6 | 7, PegRoman> = {
@@ -1600,17 +1644,21 @@ function buildScoringCharacters(home: SideSnapshot, away: SideSnapshot): ToolFla
   ];
 }
 
-/** Peg component points · formula by importance (Roman I=7 … VII=1). */
+/**
+ * Peg component points · Stats Grading Strong payroll.
+ * Strong I (1·A) = 7 … Strong VII (3·A) = 1. DA rows: II (1·B), IV (2·B).
+ */
 function buildPegImportance(): ToolFlag[] {
   const max = PEG_GROUPS.reduce((s, g) => s + SYSTEM_WEIGHTS[g.id], 0);
   return PEG_GROUPS.map((g) => {
     const w = SYSTEM_WEIGHTS[g.id];
     const share = max > 0 ? Math.round((100 * w) / max) : 0;
+    const daTag = g.da ? 'DA' : 'non-DA';
     return {
       id: `peg_imp_${g.id}`,
-      label: `${g.roman} · ${g.label} · ${w} pts (${share}% of Peg)`,
+      label: `Strong ${g.roman} · ${g.combined} · ${daTag} · ${w} pts (${share}% of Peg)`,
       ok: true,
-      detail: g.note,
+      detail: `${g.label} — ${g.note}`,
     };
   });
 }

@@ -573,7 +573,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                               <FlagList title="Sync bookies · balances" flags={m.right.syncBookies} />
                               <FlagList title="Net worth · assets & liabilities" flags={m.right.netWorth} />
                               <FlagList title="1H/2H · 4 separation methods" flags={m.right.fourSeparations} />
-                              <FlagList title="Peg importance formula · Roman I–VII" flags={m.right.pegImportance} limit={8} />
+                              <FlagList title="Peg importance · Strong I–VII payroll (stats grading)" flags={m.right.pegImportance} limit={8} />
                               <FlagList title="trigger" flags={m.right.trigger} />
                               <FlagList title="allowing" flags={m.right.allowing} />
                               <FlagList title="Hunger" flags={m.right.hunger} />
@@ -691,7 +691,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                           <FlagList title="Sync bookies · balances" flags={m.right.syncBookies} />
                           <FlagList title="Net worth · assets & liabilities" flags={m.right.netWorth} />
                           <FlagList title="1H/2H · 4 separation methods" flags={m.right.fourSeparations} />
-                          <FlagList title="Peg importance formula · Roman I–VII" flags={m.right.pegImportance} limit={8} />
+                          <FlagList title="Peg importance · Strong I–VII payroll (stats grading)" flags={m.right.pegImportance} limit={8} />
                           <FlagList title="trigger" flags={m.right.trigger} />
                           <FlagList title="allowing" flags={m.right.allowing} />
                           <FlagList title="Hunger" flags={m.right.hunger} />

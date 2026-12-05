@@ -41,7 +41,7 @@ const RIGHT_STRATEGY = [
   'Hidden things · big odds · char/PPG mismatch · AVG contrast',
   'Sync bookies · balances · Net worth assets & liabilities',
   '1H/2H · 4 separations · difference · top tier · T/L · T/LL',
-  'Peg importance formula · Roman I–VII by strategy weight',
+  'Peg importance · Strong I–VII payroll (1·A … 3·A) · DA / non-DA',
   'trigger · allowing · Hunger · Scarcity · limiting · Colour',
   '→ register the Score · goals ↑ / goals ↓',
 ] as const;
@@ -170,10 +170,12 @@ export default function SkeletonStructureBoard({ live, compact }: Props) {
             </View>
           ))}
 
-          <Text style={styles.section}>Peg · Roman I–VII (stats grading) · I = 7 … VII = 1</Text>
+          <Text style={styles.section}>
+            Peg · Stats Grading Strong I–VII payroll · I = 7 … VII = 1 · some DA / some non-DA
+          </Text>
           {PEG_GROUPS.map((g) => (
             <Text key={g.id} style={styles.line}>
-              {g.roman} · {g.label}
+              Strong {g.roman} · {g.combined} · {g.da ? 'DA' : 'non-DA'} · {g.label}
               {live ? ` · ${live.groups.find((x) => x.groupId === g.id)?.earned ?? 0}/${SYSTEM_WEIGHTS[g.id]}` : ` · ${SYSTEM_WEIGHTS[g.id]} pts`}
             </Text>
           ))}
