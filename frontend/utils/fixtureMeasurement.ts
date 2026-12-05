@@ -198,6 +198,7 @@ export type LeftToolsBoard = {
   concedingAway: StatRead[];
   daHomeAway: ToolFlag[];
   daHalves: ToolFlag[];
+  daColours: ToolFlag[];
   opposites: ToolFlag[];
   /** PEG · M1/M2 · T/L · T/LL · Normal + DA allocation lines. */
   pegAllocation: ToolFlag[];
@@ -870,6 +871,27 @@ function buildLeft(
   const oppAway = buildOppositeStats(stats, 'comp', 'away').find((r) => teamKey(r.team) === teamKey(away.team));
   const opposites = [...oppositeFlags(oppHome, 'Home'), ...oppositeFlags(oppAway, 'Away')];
 
+  const daColours: ToolFlag[] = [
+    {
+      id: 'da_col_home',
+      label: `Home · character colour · ${home.character?.colour ?? 'n/a'}`,
+      ok: home.character?.colour === 'green' || home.character?.colour === 'middle',
+      detail: home.character ? `#${home.character.n} · ${home.character.name}` : 'no character',
+    },
+    {
+      id: 'da_col_away',
+      label: `Away · character colour · ${away.character?.colour ?? 'n/a'}`,
+      ok: away.character?.colour === 'green' || away.character?.colour === 'middle',
+      detail: away.character ? `#${away.character.n} · ${away.character.name}` : 'no character',
+    },
+    {
+      id: 'da_col_mix',
+      label: 'Colours · mixing lean (not both red)',
+      ok: !(home.character?.colour === 'red' && away.character?.colour === 'red'),
+      detail: `${home.character?.colour ?? '—'} × ${away.character?.colour ?? '—'}`,
+    },
+  ];
+
   const peg = buildPegBoard(stats, competition || 'League', home, away, worldBundles);
 
   return {
@@ -882,6 +904,7 @@ function buildLeft(
     concedingAway,
     daHomeAway,
     daHalves,
+    daColours,
     opposites,
     pegAllocation: peg.pegAllocation,
     practical: PEG_PRACTICAL_EXAMPLES,
@@ -1229,7 +1252,7 @@ function emptyLeft(): LeftToolsBoard {
     homeStats: [], awayStats: [],
     scoringHome: [], scoringAway: [],
     concedingHome: [], concedingAway: [],
-    daHomeAway: [], daHalves: [], opposites: [],
+    daHomeAway: [], daHalves: [], daColours: [], opposites: [],
     pegAllocation: [],
     practical: [],
     pegReads: null,

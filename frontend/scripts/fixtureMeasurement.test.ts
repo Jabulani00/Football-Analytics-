@@ -94,6 +94,7 @@ console.log('\nFT BTTS · full skeleton boards');
   check('left DA home/away flags exist', m.left.daHomeAway.length > 0);
   check('left opposites exist', m.left.opposites.length > 0);
   check('left PEG allocation flags exist', m.left.pegAllocation.length > 0);
+  check('left DA colours flags exist', m.left.daColours.length >= 2);
   check('left practical sectors cover Home/Away · halves · Colours · Opposites', m.left.practical.length === 5);
   check('pegReads T/L Normal present', !!m.left.pegReads?.homeTl.normal.position);
   check('detail:false skips heavy left board', measureFixture({

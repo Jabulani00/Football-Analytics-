@@ -7,6 +7,7 @@ import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import PageControls, { PAGE_SIZE } from '@/components/shared/PageControls';
 import FilterDropdown from '@/components/shared/FilterDropdown';
+import SkeletonStructureBoard from '@/components/analytics/SkeletonStructureBoard';
 import type { Fixture } from '@/services/oddAlerts';
 import type { LeagueBundle } from '@/utils/strategyBuilder';
 import {
@@ -46,7 +47,7 @@ type Props = {
 };
 
 /** Open-card sections — labels match the skeleton sheet. */
-type DetailTab = 'verdict' | 'tools' | 'strategy' | 'rule1' | 'pegs';
+type DetailTab = 'skeleton' | 'verdict' | 'tools' | 'strategy' | 'rule1' | 'pegs';
 
 function kickoffLabel(unix: number, fallback: string): string {
   if (!Number.isFinite(unix) || unix <= 0) return fallback;
@@ -195,7 +196,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
   const [league, setLeague] = useState(ALL);
   const [eligibleOnly, setEligibleOnly] = useState(true);
   const [openKey, setOpenKey] = useState<string | null>(null);
-  const [detailTab, setDetailTab] = useState<DetailTab>('verdict');
+  const [detailTab, setDetailTab] = useState<DetailTab>('skeleton');
   const [showWeights, setShowWeights] = useState(false);
   const [page, setPage] = useState(1);
 
@@ -315,15 +316,17 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
       return;
     }
     setOpenKey(key);
-    setDetailTab('verdict');
+    setDetailTab('skeleton');
   };
 
   return (
     <View style={styles.wrap}>
       <Text style={styles.hint}>
-        Measure · Full-time Rule 1 · Peg (Gr 1 = 7 … Gr 7 = 1). Left Tools (M1) · Right Strategy · register the Score.
-        Gate: Overall MP ≥ 8 · Home MP ≥ 4 · Away MP ≥ 4 · BTTS% floor {BTTS_PROB_FLOOR}. Tap a fixture for the board.
+        Measure · Skeleton live board · Full-time Rule 1 · Peg (Gr 1 = 7 … Gr 7 = 1). Left Tools (M1/M2) · Right Strategy · register the Score.
+        Gate: Overall MP ≥ 8 · Home MP ≥ 4 · Away MP ≥ 4 · BTTS% floor {BTTS_PROB_FLOOR}. Tap a fixture — Skeleton tab shows every section.
       </Text>
+
+      <SkeletonStructureBoard live={openDetail} />
 
       <View style={[styles.row, narrow && styles.col]}>
         <FilterDropdown
@@ -489,12 +492,13 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                     <>
                       {v.why[0] ? <Text style={styles.whyOne} numberOfLines={2}>✓ {v.why[0]}</Text> : null}
                       {v.watch[0] ? <Text style={styles.watchOne} numberOfLines={1}>! {v.watch[0]}</Text> : null}
-                      <Text style={styles.tapHint}>Tap · Left Tools · Right Strategy · Rule 1 · Peg</Text>
+                      <Text style={styles.tapHint}>Tap · Skeleton · Left Tools · Right Strategy · Rule 1 · Peg</Text>
                     </>
                   ) : (
                     <View style={styles.detail}>
                       <View style={styles.tabRow}>
                         {([
+                          ['skeleton', 'Skeleton'],
                           ['verdict', 'Verdict'],
                           ['tools', 'Left Tools'],
                           ['strategy', 'Right Strategy'],
@@ -509,6 +513,62 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                           );
                         })}
                       </View>
+
+                      {detailTab === 'skeleton' ? (
+                        <View style={styles.tabBody}>
+                          <SkeletonStructureBoard live={m} />
+                          {m.eligible ? (
+                            <>
+                              <Text style={styles.sideTitle}>Left · Tools (M 1 / M 2) · Above/below the league Avg stats</Text>
+                              <StatGrid title={`Home Team · ${r.homeName}`} rows={m.left.homeStats} />
+                              <StatGrid title={`Away Team · ${r.awayName}`} rows={m.left.awayStats} />
+                              <StatGrid title="Scoring · Sc* · Sc% · Sc/m · Sc/F" rows={m.left.scoringHome} />
+                              <StatGrid title="Scoring · Away" rows={m.left.scoringAway} />
+                              <StatGrid title="Conceding · Conc* · Conc% · Conc/m · Conc/F" rows={m.left.concedingHome} />
+                              <StatGrid title="Conceding · Away" rows={m.left.concedingAway} />
+                              <FlagList title="PEG · M1 / M2 · T/L · T/LL · Normal + DA" flags={m.left.pegAllocation} limit={16} />
+                              <FlagList title="DA optimisation · Home/Away" flags={m.left.daHomeAway} />
+                              <FlagList title="DA optimisation · 1st H / 2nd H" flags={m.left.daHalves} />
+                              <FlagList title="DA optimisation · Colours" flags={m.left.daColours} />
+                              <FlagList title="DA optimisation · Opposites" flags={m.left.opposites} />
+                              <PracticalMap examples={m.left.practical} />
+                              <Text style={styles.sideTitle}>Right · Strategy → register the Score</Text>
+                              <FlagList title="Strategy enhanced" flags={m.right.enhanced} />
+                              <FlagList title="Concoction · direction & no direction" flags={m.right.concoction} />
+                              <FlagList title="trigger" flags={m.right.trigger} />
+                              <FlagList title="allowing" flags={m.right.allowing} />
+                              <FlagList title="Hunger" flags={m.right.hunger} />
+                              <FlagList title="Scarcity" flags={m.right.scarcity} />
+                              <FlagList title="limiting stats · up & down" flags={m.right.limiting} />
+                              <FlagList title="Colour verification" flags={m.right.colourVerification} />
+                              <View style={styles.registerBox}>
+                                <Text style={styles.registerTitle}>{m.register.label}</Text>
+                                <Text style={styles.registerScore}>{m.register.hits}/{m.register.possible}</Text>
+                                <Text style={styles.registerNote}>{m.register.note}</Text>
+                              </View>
+                              <Text style={styles.sideTitle}>Full-time · Rule 1 · {m.rule1.filter((s) => s.ok).length}/14</Text>
+                              {m.rule1.map((s) => (
+                                <View key={s.id} style={styles.ruleRow}>
+                                  <Text style={[styles.ruleN, { color: s.ok ? theme.accentGreen : theme.textFaint }]}>{s.n}</Text>
+                                  <View style={{ flex: 1 }}>
+                                    <Text style={[styles.ruleLabel, { color: s.ok ? theme.textPrimary : theme.textMuted }]}>
+                                      {s.label}
+                                    </Text>
+                                    <Text style={styles.ruleDetail}>{s.valueText} — {s.detail}</Text>
+                                  </View>
+                                  <Text style={{ color: s.ok ? theme.accentGreen : theme.textFaint }}>{s.ok ? '✓' : '·'}</Text>
+                                </View>
+                              ))}
+                              <Text style={styles.sideTitle}>Peg · 7 grades · {m.total}/{m.max} ({m.strengthPct}%)</Text>
+                              <PegBars m={m} />
+                            </>
+                          ) : (
+                            <Text style={styles.gateReason}>
+                              {[...m.homeGate.reasons.map((x) => `Home ${x}`), ...m.awayGate.reasons.map((x) => `Away ${x}`)].join(' · ') || 'Missing league export'}
+                            </Text>
+                          )}
+                        </View>
+                      ) : null}
 
                       {detailTab === 'verdict' ? (
                         <View style={styles.verdictBox}>
@@ -545,7 +605,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
 
                       {detailTab === 'tools' && m.eligible ? (
                         <View style={styles.tabBody}>
-                          <Text style={styles.sideTitle}>Left · Tools (M 1) · Above/below the league Avg stats</Text>
+                          <Text style={styles.sideTitle}>Left · Tools (M 1 / M 2) · Above/below the league Avg stats</Text>
                           <StatGrid title={`Home Team · ${r.homeName}`} rows={m.left.homeStats} />
                           <StatGrid title={`Away Team · ${r.awayName}`} rows={m.left.awayStats} />
                           <StatGrid title="Scoring · Sc* · Sc% · Sc/m · Sc/F" rows={m.left.scoringHome} />
@@ -555,10 +615,11 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                           <FlagList
                             title="PEG · M1 / M2 · T/L · T/LL · Normal + DA (big→small)"
                             flags={m.left.pegAllocation}
-                            limit={14}
+                            limit={16}
                           />
                           <FlagList title="DA optimisation · Home/Away" flags={m.left.daHomeAway} />
                           <FlagList title="DA optimisation · 1st H / 2nd H" flags={m.left.daHalves} />
+                          <FlagList title="DA optimisation · Colours" flags={m.left.daColours} />
                           <FlagList title="DA optimisation · Opposites" flags={m.left.opposites} />
                           <PracticalMap examples={m.left.practical} />
                         </View>

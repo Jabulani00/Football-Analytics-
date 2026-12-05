@@ -10,6 +10,7 @@ import type { StyleProp, ViewStyle } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import FixtureMeasurementPanel from '@/components/analytics/FixtureMeasurementPanel';
+import SkeletonStructureBoard from '@/components/analytics/SkeletonStructureBoard';
 import PowerValueStrategyAside from '@/components/analytics/PowerValueStrategyAside';
 import PowerDynamicCallSearch from '@/components/match-detail/PowerDynamicCallSearch';
 import DragScroll from '@/components/shared/DragScroll';
@@ -827,6 +828,10 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
         </Text>
       </View>
 
+      {/* Skeleton map — always visible so every Strategy call keeps the sheet structure in sight.
+          Open Measure · probability and tap a fixture for the live-filled board. */}
+      <SkeletonStructureBoard compact />
+
       {/* League scope — what the builder is calling: active leagues (upcoming
           fixtures) and how many are in progress, plus the bounded scan set. */}
       <View style={styles.scopeStrip}>
@@ -873,7 +878,7 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
         {callMode === 'power'
           ? 'Power dynamics — the same calls as the Power dynamics page. Tick in-options in any sector. Each sector keeps its fixtures, and the sector name stays on the results.'
           : callMode === 'measure'
-          ? 'Measure — probability checker for upcoming fixtures. Seven peg graders award points (system defaults or your own). Does not change Peg / Single listing.'
+          ? 'Measure — Skeleton live board for upcoming fixtures. Full-time Rule 1 · Left Tools (M1/M2) · Right Strategy · register the Score · Peg. Does not change Peg / Single listing.'
           : callMode === 'peg'
           ? 'Peg — the graded strategy: combine several rules (AND / OR) on the combined-list grades. Open a qualifying team to see its last 5 · 8 · 10 · 15 · 20 results and how it did on the stat.'
           : callMode === 'combo'
