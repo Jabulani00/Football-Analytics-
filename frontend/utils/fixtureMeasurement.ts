@@ -265,6 +265,11 @@ export type LeftToolsBoard = {
   daHalves: ToolFlag[];
   daColours: ToolFlag[];
   opposites: ToolFlag[];
+  /**
+   * DA as a Tool — PPG strength/weakness · suppression · CS · high vs low AVG · PD.
+   * Lives on Left Tools (not Strategy).
+   */
+  daStrength: ToolFlag[];
   /** PEG · M1/M2 · T/L · T/LL · Normal + DA allocation lines. */
   pegAllocation: ToolFlag[];
   /** Home/Away · 1st H / 2nd H · Colours · Opposites — where they work. */
@@ -278,6 +283,14 @@ export type LeftToolsBoard = {
   } | null;
 };
 
+/** Factor call side — more goals vs less goals (FACTORS txt). */
+export type FactorCallSide = 'more' | 'less';
+
+export type FactorLedgerEntry = ToolFlag & {
+  callSide: FactorCallSide;
+  family: string;
+};
+
 /** Right side — strategy layer. */
 export type RightStrategyBoard = {
   enhanced: ToolFlag[];
@@ -288,11 +301,20 @@ export type RightStrategyBoard = {
   scarcity: ToolFlag[];
   limiting: ToolFlag[];
   colourVerification: ToolFlag[];
-  /** Factors for abundance · [abundance agent]. */
+  /**
+   * FACTORS FOR LESS GOALS (8) — from FACTORS txt.
+   * Formerly mislabeled abundance agent.
+   */
+  lessGoalsFactors: ToolFlag[];
+  /** @deprecated alias of lessGoalsFactors — kept for older reads. */
   abundanceAgent: ToolFlag[];
-  /** Character mix factor checklist. */
+  /**
+   * Factors for abundance (more goals) · Character mix (7).
+   */
   characterMixFactors: ToolFlag[];
-  /** Concoctions · DA types · FT / 1H / 2H · Home vs Away · top tier 60–100%. */
+  /** More-goals concoctions · Sc↑+Conc · Conc+Conc. */
+  moreGoalsConcoctions: ToolFlag[];
+  /** Concoctions · DA-type calculations · FT / 1H / 2H · Home vs Away · top tier 60–100%. */
   concoctionDa: ToolFlag[];
   /** Scarcity / unders path · league under 2.5 · low AVG · Peg high. */
   scarcityAgent: ToolFlag[];
@@ -300,8 +322,6 @@ export type RightStrategyBoard = {
   clearObjective: ToolFlag[];
   /** All tools that impact BTTS strategy (good or bad). */
   strategyImpact: ToolFlag[];
-  /** DA strengths/weakness · PPG · CS+strong suppress · high AVG vs low AVG. */
-  daStrength: ToolFlag[];
   /** T1 (home) · T2 (away) · concoction counting · 1 point each when found. */
   teamCounting: ToolFlag[];
   /** Sc/m · Sc% · Sc* · Sc/F as characters · Top / Middle tier. */
@@ -318,6 +338,25 @@ export type RightStrategyBoard = {
   netWorth: ToolFlag[];
   /** 1H/2H · 4 separation methods · difference · top tier · T/L · T/LL. */
   fourSeparations: ToolFlag[];
+  /** All factors tagged more/less so the feature can identify call side. */
+  factorLedger: FactorLedgerEntry[];
+};
+
+/** Grades (Strong I–VII) + more/less factors → one skeleton prediction. */
+export type HolisticSkeleton = {
+  lessGoalsHits: number;
+  lessGoalsPossible: number;
+  moreGoalsHits: number;
+  moreGoalsPossible: number;
+  gradeEarned: number;
+  gradeMax: number;
+  /** Which factor family leads. */
+  lean: FactorCallSide | 'level';
+  leanMargin: number;
+  /** 0–100 · grades + factor support for the active approach. */
+  score: number;
+  prediction: string;
+  detail: string;
 };
 
 /** Scoring tree · 4 points (each stat = 1). */
@@ -427,6 +466,8 @@ export type FixtureMeasurement = {
   characterMixNote: string | null;
   topMarkets: string[];
   verdict: FixtureVerdict;
+  /** Grades + more/less factors combined into one skeleton prediction. */
+  holistic: HolisticSkeleton;
 };
 
 export function verdictTierOf(strengthPct: number, eligible: boolean): VerdictTier {
@@ -1030,6 +1071,7 @@ function buildLeft(
   ];
 
   const peg = buildPegBoard(stats, competition || 'League', home, away, worldBundles);
+  const daStrength = buildDaStrength(home, away);
 
   return {
     method: 'method1',
@@ -1043,6 +1085,7 @@ function buildLeft(
     daHalves,
     daColours,
     opposites,
+    daStrength,
     pegAllocation: peg.pegAllocation,
     practical: PEG_PRACTICAL_EXAMPLES,
     pegReads: peg.pegReads,
@@ -1064,11 +1107,11 @@ function daGapOk(a: number | null, b: number | null): { ok: boolean; gap: number
 }
 
 /**
- * Factors for abundance · [abundance agent]
+ * FACTORS FOR LESS GOALS (FACTORS txt) — 8 calculated factors.
  * 1 Stronger enough opponent · 2 CS opponent · 3 Conc↓ / Sc (M) · 4 Limiting
  * 5 FTS / Sc↓ · 6 Conc↓ vs Sc↓ concoction · 7 Char vs char favour · 8 League avg down
  */
-function buildAbundanceAgent(
+function buildLessGoalsFactors(
   home: SideSnapshot,
   away: SideSnapshot,
   letter: StrategyLetter | null,
@@ -1083,67 +1126,112 @@ function buildAbundanceAgent(
   const fewGoalChar = (s: SideSnapshot) =>
     s.character != null && (s.character.n === 1 || s.character.n === 2 || s.character.n === 3);
   const limDown = (s: SideSnapshot) =>
-    (s.scAvg != null && s.scAvg < 1.0 && (s.ftsPct ?? 0) >= BTTS_PROB_FLOOR) || (s.csPct ?? 0) >= BTTS_PROB_FLOOR;
+    (s.scAvg != null && s.scAvg < 1.0) || (s.ftsPct ?? 0) >= BTTS_PROB_FLOOR || (s.csPct ?? 0) >= BTTS_PROB_FLOOR;
   const ftsScDown = (s: SideSnapshot) =>
     s.scLevel === 'down' || (s.ftsPct ?? 0) >= BTTS_PROB_FLOOR;
   const concDownVsScDown =
     (home.concLevel === 'down' && home.scLevel === 'down')
     || (away.concLevel === 'down' && away.scLevel === 'down')
     || letter === 'F' || letter === 'E';
-  const charFavour = letter === 'A' || letter === 'B' || letter === 'C' || letter === 'D' || letter === 'E' || letter === 'F';
+  const charFavour = letter === 'D' || letter === 'E' || letter === 'F';
   const leagueAvgDown =
     home.avgGoalsSide === 'below' || away.avgGoalsSide === 'below'
     || home.bttsSide === 'below' || away.bttsSide === 'below';
 
   return [
     {
-      id: 'ab_stronger',
+      id: 'lg_stronger',
       label: '1 · Stronger enough opponent',
       ok: stronger,
       detail: `PPG H ${fmtAvg(home.ppg)} · A ${fmtAvg(away.ppg)}`,
     },
     {
-      id: 'ab_cs_opp',
+      id: 'lg_cs_opp',
       label: '2 · CS opponent',
       ok: csOpp,
       detail: `CS% H ${fmtPct(home.csPct)} · A ${fmtPct(away.csPct)}`,
     },
     {
-      id: 'ab_conc_down_sc_med',
+      id: 'lg_conc_down_sc_med',
       label: '3 · Conc↓ / Sc (M) · limit strong opp · wins with few goals',
       ok: concDownScMed(home) || concDownScMed(away) || fewGoalChar(home) || fewGoalChar(away),
       detail: `H ${home.character?.name ?? '—'} · A ${away.character?.name ?? '—'}`,
     },
     {
-      id: 'ab_limiting',
+      id: 'lg_limiting',
       label: '4 · Limiting stats',
-      ok: limDown(home) || limDown(away) || (home.scAvg ?? 0) >= 1.5 || (away.scAvg ?? 0) >= 1.5,
+      ok: limDown(home) || limDown(away),
       detail: `H Sc ${fmtAvg(home.scAvg)} Conc ${fmtAvg(home.concAvg)} · A Sc ${fmtAvg(away.scAvg)} Conc ${fmtAvg(away.concAvg)}`,
     },
     {
-      id: 'ab_fts_sc_down',
+      id: 'lg_fts_sc_down',
       label: '5 · FTS / Sc↓',
       ok: ftsScDown(home) || ftsScDown(away),
       detail: `FTS H ${fmtPct(home.ftsPct)} · A ${fmtPct(away.ftsPct)} · Sc ${home.scLevel ?? '—'}/${away.scLevel ?? '—'}`,
     },
     {
-      id: 'ab_conc_vs_sc_down',
-      label: '6 · Conc↓ vs Sc↓ [concoction]',
+      id: 'lg_conc_vs_sc_down',
+      label: '6 · Conc↓ vs Sc↓ [concoction · less goals]',
       ok: concDownVsScDown,
       detail: letter ? `letter ${letter}` : `H Sc${home.scLevel ?? '—'}/Conc${home.concLevel ?? '—'} · A Sc${away.scLevel ?? '—'}/Conc${away.concLevel ?? '—'}`,
     },
     {
-      id: 'ab_char_favour',
-      label: '7 · Character vs character favour',
+      id: 'lg_char_favour',
+      label: '7 · Character vs character favour · less goals',
       ok: charFavour && letter != null,
       detail: letter ? `Strategy letter ${letter}` : 'no letter',
     },
     {
-      id: 'ab_league_avg_down',
+      id: 'lg_league_avg_down',
       label: '8 · League average down · team < league avg',
       ok: leagueAvgDown,
       detail: `AVG side H ${home.avgGoalsSide ?? '—'} · A ${away.avgGoalsSide ?? '—'} · BTTS side H ${home.bttsSide ?? '—'} · A ${away.bttsSide ?? '—'}`,
     },
+  ];
+}
+
+/** More-goals concoctions · Sc↑ and Conc · Conc and Conc (FACTORS txt). */
+function buildMoreGoalsConcoctions(
+  home: SideSnapshot,
+  away: SideSnapshot,
+): ToolFlag[] {
+  const scUp = (s: SideSnapshot) => s.scLevel === 'up' || (s.scAvg ?? 0) >= 1.5;
+  const concUp = (s: SideSnapshot) => s.concLevel === 'up' || (s.concPct ?? 0) >= 60;
+  const scUpAndConc =
+    (scUp(home) && concUp(away)) || (scUp(away) && concUp(home))
+    || (scUp(home) && concUp(home)) || (scUp(away) && concUp(away));
+  const concAndConc = concUp(home) && concUp(away);
+  return [
+    {
+      id: 'mgc_sc_up_conc',
+      label: 'More goals concoction · Sc↑ and Conc',
+      ok: scUpAndConc,
+      detail: `H Sc${home.scLevel ?? '—'}/Conc${home.concLevel ?? '—'} · A Sc${away.scLevel ?? '—'}/Conc${away.concLevel ?? '—'}`,
+    },
+    {
+      id: 'mgc_conc_conc',
+      label: 'More goals concoction · Conc and Conc',
+      ok: concAndConc,
+      detail: `Conc H ${home.concLevel ?? '—'} ${fmtPct(home.concPct)} · A ${away.concLevel ?? '—'} ${fmtPct(away.concPct)}`,
+    },
+  ];
+}
+
+function tagFactors(
+  flags: ToolFlag[],
+  callSide: FactorCallSide,
+  family: string,
+): FactorLedgerEntry[] {
+  return flags.map((f) => ({ ...f, callSide, family }));
+}
+
+function buildFactorLedger(right: Omit<RightStrategyBoard, 'factorLedger' | 'abundanceAgent'>): FactorLedgerEntry[] {
+  return [
+    ...tagFactors(right.lessGoalsFactors, 'less', 'Factors for less goals'),
+    ...tagFactors(right.scarcityAgent, 'less', 'Scarcity agent'),
+    ...tagFactors(right.characterMixFactors, 'more', 'Character mix · more goals'),
+    ...tagFactors(right.moreGoalsConcoctions, 'more', 'More goals concoctions'),
+    ...tagFactors(right.concoctionDa, 'more', 'Concoctions · DA types · abundance'),
   ];
 }
 
@@ -2103,13 +2191,13 @@ function buildRight(
     },
   ];
 
-  const abundanceAgent = buildAbundanceAgent(home, away, letter);
+  const lessGoalsFactors = buildLessGoalsFactors(home, away, letter);
   const characterMixFactors = buildCharacterMixFactors(home, away, letter);
+  const moreGoalsConcoctions = buildMoreGoalsConcoctions(home, away);
   const concoctionDa = buildConcoctionDa(home, away, left);
   const scarcityAgent = buildScarcityAgent(home, away, letter, approach);
   const clearObjective = buildClearObjective(home, away, letter, approach);
   const strategyImpact = buildStrategyImpact(home, away, letter, approach);
-  const daStrength = buildDaStrength(home, away);
   const teamCounting = buildTeamCounting(home, away, letter, approach, { concoction, trigger });
   const scoringCharacters = buildScoringCharacters(home, away);
   const pegImportance = buildPegImportance();
@@ -2119,12 +2207,19 @@ function buildRight(
   const netWorth = buildNetWorth(home, away, approach, letter);
   const fourSeparations = buildFourSeparations(home, away, approach, left);
 
-  return {
+  const partial = {
     enhanced, concoction, trigger, allowing, hunger, scarcity, limiting, colourVerification,
-    abundanceAgent, characterMixFactors, concoctionDa,
-    scarcityAgent, clearObjective, strategyImpact, daStrength,
+    lessGoalsFactors, characterMixFactors, moreGoalsConcoctions, concoctionDa,
+    scarcityAgent, clearObjective, strategyImpact,
     teamCounting, scoringCharacters, pegImportance,
     hiddenThings, groupSingleCalls, syncBookies, netWorth, fourSeparations,
+  };
+  const factorLedger = buildFactorLedger(partial);
+
+  return {
+    ...partial,
+    abundanceAgent: lessGoalsFactors,
+    factorLedger,
   };
 }
 
@@ -2234,34 +2329,97 @@ function buildRegister(
   possible += scoring.possible;
 
   // Factor boards + T1/T2 counting — live hits on the register.
-  const ab = countOk(right.abundanceAgent);
+  const less = countOk(right.lessGoalsFactors);
   const cm = countOk(right.characterMixFactors);
+  const mgc = countOk(right.moreGoalsConcoctions);
   const cda = countOk(right.concoctionDa);
   const sca = countOk(right.scarcityAgent);
   const obj = countOk(right.clearObjective);
   const cnt = countOk(right.teamCounting);
   const sch = countOk(right.scoringCharacters);
   const imp = countOk(right.strategyImpact);
-  const das = countOk(right.daStrength);
   const hid = countOk(right.hiddenThings);
   const gs = countOk(right.groupSingleCalls);
   const sync = countOk(right.syncBookies);
   const nw = countOk(right.netWorth);
   const sep = countOk(right.fourSeparations);
-  hits += ab.hits + cm.hits + cda.hits + sca.hits + obj.hits + cnt.hits + sch.hits
-    + imp.hits + das.hits + hid.hits + gs.hits + sync.hits + nw.hits + sep.hits;
-  possible += ab.possible + cm.possible + cda.possible + sca.possible + obj.possible + cnt.possible + sch.possible
-    + imp.possible + das.possible + hid.possible + gs.possible + sync.possible + nw.possible + sep.possible;
+  hits += less.hits + cm.hits + mgc.hits + cda.hits + sca.hits + obj.hits + cnt.hits + sch.hits
+    + imp.hits + hid.hits + gs.hits + sync.hits + nw.hits + sep.hits;
+  possible += less.possible + cm.possible + mgc.possible + cda.possible + sca.possible + obj.possible
+    + cnt.possible + sch.possible + imp.possible + hid.possible + gs.possible + sync.possible
+    + nw.possible + sep.possible;
 
   return {
     approach,
     label: approach === 'up' ? 'Register · goals ↑' : 'Register · goals ↓',
     note: approach === 'up'
-      ? `Abundance — Scoring ${scoring.points}/4 · T1/T2 ${cnt.hits}/${cnt.possible} · Obj ${obj.hits}/${obj.possible} · Net ${nw.hits}/${nw.possible} · Sep ${sep.hits}/${sep.possible}.`
-      : `Scarcity — Scoring ${scoring.points}/4 · T1/T2 ${cnt.hits}/${cnt.possible} · Scarcity ${sca.hits}/${sca.possible} · Net ${nw.hits}/${nw.possible} · Sep ${sep.hits}/${sep.possible}.`,
+      ? `More goals — Scoring ${scoring.points}/4 · Char mix ${cm.hits}/${cm.possible} · Less factors ${less.hits}/${less.possible} · Net ${nw.hits}/${nw.possible}.`
+      : `Less goals — Scoring ${scoring.points}/4 · Less factors ${less.hits}/${less.possible} · Scarcity ${sca.hits}/${sca.possible} · Net ${nw.hits}/${nw.possible}.`,
     hits,
     possible,
     scoring,
+  };
+}
+
+/** Combine Strong I–VII grades with more/less factor hits into one skeleton prediction. */
+export function buildHolisticSkeleton(
+  right: RightStrategyBoard,
+  groups: GroupScore[],
+  gradeMax: number,
+  approach: GoalsApproach,
+): HolisticSkeleton {
+  const lessBag = [
+    ...right.lessGoalsFactors,
+    ...right.scarcityAgent,
+  ];
+  const moreBag = [
+    ...right.characterMixFactors,
+    ...right.moreGoalsConcoctions,
+    ...right.concoctionDa,
+  ];
+  const less = countOk(lessBag);
+  const more = countOk(moreBag);
+  const gradeEarned = round1(groups.reduce((s, g) => s + g.earned, 0));
+  const leanMargin = more.hits - less.hits;
+  const lean: FactorCallSide | 'level' =
+    leanMargin > 0 ? 'more' : leanMargin < 0 ? 'less' : 'level';
+  const gradePct = gradeMax > 0 ? (100 * gradeEarned) / gradeMax : 0;
+  const support = approach === 'up' ? more : less;
+  const factorPct = support.possible > 0 ? (100 * support.hits) / support.possible : 0;
+  const agree =
+    (approach === 'up' && lean === 'more') || (approach === 'down' && lean === 'less');
+  const clash = (approach === 'up' && lean === 'less') || (approach === 'down' && lean === 'more');
+  let score = round1(0.55 * gradePct + 0.45 * factorPct);
+  if (agree) score = Math.min(100, round1(score + 5));
+  if (clash) score = Math.max(0, round1(score - 8));
+  const prediction = lean === 'more'
+    ? 'Holistic · more goals lean (abundance factors lead)'
+    : lean === 'less'
+      ? 'Holistic · less goals lean (less-goal factors lead)'
+      : 'Holistic · level · more and less factors balanced';
+  return {
+    lessGoalsHits: less.hits,
+    lessGoalsPossible: less.possible,
+    moreGoalsHits: more.hits,
+    moreGoalsPossible: more.possible,
+    gradeEarned,
+    gradeMax,
+    lean,
+    leanMargin,
+    score,
+    prediction,
+    detail: `Grades ${gradeEarned}/${gradeMax} · More ${more.hits}/${more.possible} · Less ${less.hits}/${less.possible} · approach ${approach === 'up' ? 'goals ↑' : 'goals ↓'}${agree ? ' · agree' : clash ? ' · clash' : ''}`,
+  };
+}
+
+function emptyHolistic(): HolisticSkeleton {
+  return {
+    lessGoalsHits: 0, lessGoalsPossible: 0,
+    moreGoalsHits: 0, moreGoalsPossible: 0,
+    gradeEarned: 0, gradeMax: 0,
+    lean: 'level', leanMargin: 0, score: 0,
+    prediction: 'gated',
+    detail: 'gated out',
   };
 }
 
@@ -2414,6 +2572,7 @@ function emptyLeft(): LeftToolsBoard {
     scoringHome: [], scoringAway: [],
     concedingHome: [], concedingAway: [],
     daHomeAway: [], daHalves: [], daColours: [], opposites: [],
+    daStrength: [],
     pegAllocation: [],
     practical: [],
     pegReads: null,
@@ -2424,10 +2583,12 @@ function emptyRight(): RightStrategyBoard {
   return {
     enhanced: [], concoction: [], trigger: [], allowing: [],
     hunger: [], scarcity: [], limiting: [], colourVerification: [],
-    abundanceAgent: [], characterMixFactors: [], concoctionDa: [],
-    scarcityAgent: [], clearObjective: [], strategyImpact: [], daStrength: [],
+    lessGoalsFactors: [], abundanceAgent: [], characterMixFactors: [],
+    moreGoalsConcoctions: [], concoctionDa: [],
+    scarcityAgent: [], clearObjective: [], strategyImpact: [],
     teamCounting: [], scoringCharacters: [], pegImportance: [],
     hiddenThings: [], groupSingleCalls: [], syncBookies: [], netWorth: [], fourSeparations: [],
+    factorLedger: [],
   };
 }
 
@@ -2457,9 +2618,13 @@ export function measureFixture(input: MeasureFixtureInput): FixtureMeasurement {
 
   const wantDetail = input.detail !== false;
   // Left may be empty on list (detail:false) — concoction DA still uses snapshot proxies.
+  // DA strength is a Tool — always fill when eligible so Tools side can show it.
   const left = input.stats && eligible && wantDetail
     ? buildLeft(input.stats, home, away, input.competition ?? 'League', input.worldBundles)
     : emptyLeft();
+  if (eligible && left.daStrength.length === 0) {
+    left.daStrength = buildDaStrength(home, away);
+  }
   const right = eligible
     ? buildRight(home, away, approach, letter, wantDetail ? left : null, input.odds)
     : emptyRight();
@@ -2501,6 +2666,9 @@ export function measureFixture(input: MeasureFixtureInput): FixtureMeasurement {
   const total = round1(groups.reduce((s, g) => s + g.earned, 0));
   const max = maxPoints(weights);
   const strengthPct = max > 0 ? Math.round((total / max) * 100) : 0;
+  const holistic = eligible
+    ? buildHolisticSkeleton(right, groups, max, approach)
+    : emptyHolistic();
 
   const topMarkets = [preferred];
   if ((home.overallBtts ?? 0) >= 55 && (away.overallBtts ?? 0) >= 55) topMarkets.push('Over 2.5');
@@ -2527,6 +2695,9 @@ export function measureFixture(input: MeasureFixtureInput): FixtureMeasurement {
     homeGate,
     awayGate,
   });
+  if (eligible && holistic.prediction !== 'gated') {
+    verdict.why = [holistic.prediction, ...verdict.why].slice(0, 4);
+  }
 
   return {
     market,
@@ -2550,6 +2721,7 @@ export function measureFixture(input: MeasureFixtureInput): FixtureMeasurement {
     characterMixNote,
     topMarkets: [...new Set(topMarkets)].slice(0, 3),
     verdict,
+    holistic,
   };
 }
 

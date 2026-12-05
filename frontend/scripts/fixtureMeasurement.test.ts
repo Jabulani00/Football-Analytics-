@@ -110,15 +110,23 @@ console.log('\nFT BTTS · full skeleton boards');
   check('right scarcity flags', m.right.scarcity.length === 2);
   check('right limiting flags', m.right.limiting.length === 2);
   check('right colour verification', m.right.colourVerification.length >= 2);
-  check('abundance agent has 8 factors', m.right.abundanceAgent.length === 8);
-  check('character mix has 7 factors', m.right.characterMixFactors.length === 7);
+  check('less goals factors has 8', m.right.lessGoalsFactors.length === 8);
+  check('abundanceAgent aliases less goals', m.right.abundanceAgent === m.right.lessGoalsFactors
+    || m.right.abundanceAgent.length === m.right.lessGoalsFactors.length);
+  check('character mix has 7 more-goals factors', m.right.characterMixFactors.length === 7);
+  check('more goals concoctions present', m.right.moreGoalsConcoctions.length === 2);
   check('concoction DA types present', m.right.concoctionDa.length >= 6);
   check('scarcity agent has 7 factors', m.right.scarcityAgent.length === 7);
+  check('factor ledger tags more and less', m.right.factorLedger.some((f) => f.callSide === 'more')
+    && m.right.factorLedger.some((f) => f.callSide === 'less'));
   check('clear objective board present', m.right.clearObjective.length >= 5);
   check('T1/T2/concoction counting present', m.right.teamCounting.length === 3);
   check('scoring as characters present', m.right.scoringCharacters.length === 4);
-  check('DA strength board present', m.right.daStrength.length >= 5);
+  check('DA strength lives under Tools (left)', m.left.daStrength.length >= 5);
   check('Peg importance I–VII', m.right.pegImportance.length === 7);
+  check('holistic skeleton combines grades + factors', m.holistic.gradeMax > 0
+    && (m.holistic.moreGoalsPossible + m.holistic.lessGoalsPossible) > 0
+    && m.holistic.prediction.includes('Holistic'));
   check('Peg Strong payroll maps 1·A … 3·A', PEG_GROUPS.map((g) => g.combined).join(' ') === '1·A 1·B 2·A 2·B 1·C 2·C 3·A');
   check('Peg II and IV are DA (Double Agent)', PEG_GROUPS[1].da === true && PEG_GROUPS[3].da === true && PEG_GROUPS[0].da === false);
   check('Peg importance labels Strong combined', m.right.pegImportance[0].label.includes('Strong I') && m.right.pegImportance[0].label.includes('1·A'));

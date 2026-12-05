@@ -25,22 +25,19 @@ const LEFT_TOOLS = [
   'PPG · Sc/m · Conc/m · Sc% · Conc% · BTTS% · AVG · FTS · CS',
   'Scoring · 4 points · Sc/m · Sc% · Sc/F · Sc 1H↔2H (each = 1)',
   'Conceding · Conc* · Conc% · Conc/m · Conc/F',
-  'DA optimisation · Home/Away · 1st H / 2nd H · Colours · Opposites',
+  'DA · Tool · Home/Away · 1H/2H · Colours · Opposites · strength/suppress',
   'PEG · M1 (60 up · 40 (M) · down) · M2 (thirds) · T/L · T/LL',
 ] as const;
 
 const RIGHT_STRATEGY = [
   'Clear objective · Over/Under 2.5 · league 55%+ or top tier',
-  'Strategy enhanced · 0-0 HT ≤20% / 1H high AVG',
-  'Concoction · abundance / scarcity · DA types FT/1H/2H',
-  'Factors for abundance · scarcity agent · character mix',
-  'T1 (Home) · T2 (Away) · concoction counting · 1 pt each',
-  'Group strategy call · single calls Home/Away',
+  'Factors for LESS goals (8) · Factors for MORE goals (character mix)',
+  'More-goals concoctions · Sc↑+Conc · Conc+Conc · DA-type FT/1H/2H',
+  'Scarcity agent · Peg high · factor ledger tags more/less',
+  'Holistic · Strong I–VII grades + all factors → one prediction',
+  'T1 / T2 / concoction counting · group & single calls',
   'Sc/m · Sc% · Sc* · Sc/F as characters · Top / Middle tier',
-  'DA strength · PPG · CS+strong suppress · high vs low AVG · PD',
-  'Hidden things · big odds · char/PPG mismatch · AVG contrast',
-  'Sync bookies · balances · Net worth assets & liabilities',
-  '1H/2H · 4 separations · difference · top tier · T/L · T/LL',
+  'Hidden things · sync bookies · net worth · 4 separations',
   'Peg importance · Strong I–VII payroll (1·A … 3·A) · DA / non-DA',
   'trigger · allowing · Hunger · Scarcity · limiting · Colour',
   '→ register the Score · goals ↑ / goals ↓',
@@ -190,6 +187,19 @@ export default function SkeletonStructureBoard({ live, compact }: Props) {
                   {it.ok ? '✓' : '·'} {it.label} — {it.detail}
                 </Text>
               ))}
+            </View>
+          ) : null}
+
+          {live?.holistic ? (
+            <View style={styles.liveBox}>
+              <Text style={styles.section}>{live.holistic.prediction}</Text>
+              <Text style={styles.line}>
+                Holistic {live.holistic.score}
+                {` · More ${live.holistic.moreGoalsHits}/${live.holistic.moreGoalsPossible}`}
+                {` · Less ${live.holistic.lessGoalsHits}/${live.holistic.lessGoalsPossible}`}
+                {` · Grades ${live.holistic.gradeEarned}/${live.holistic.gradeMax}`}
+              </Text>
+              <Text style={styles.muted}>{live.holistic.detail}</Text>
             </View>
           ) : null}
 

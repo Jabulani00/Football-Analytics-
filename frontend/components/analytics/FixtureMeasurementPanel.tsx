@@ -551,23 +551,41 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                               <StatGrid title="Conceding · Conc* · Conc% · Conc/m · Conc/F" rows={m.left.concedingHome} />
                               <StatGrid title="Conceding · Away" rows={m.left.concedingAway} />
                               <FlagList title="PEG · M1 / M2 · T/L · T/LL · Normal + DA" flags={m.left.pegAllocation} limit={16} />
-                              <FlagList title="DA optimisation · Home/Away" flags={m.left.daHomeAway} />
-                              <FlagList title="DA optimisation · 1st H / 2nd H" flags={m.left.daHalves} />
-                              <FlagList title="DA optimisation · Colours" flags={m.left.daColours} />
-                              <FlagList title="DA optimisation · Opposites" flags={m.left.opposites} />
+                              <FlagList title="DA Tool · Home/Away" flags={m.left.daHomeAway} />
+                              <FlagList title="DA Tool · 1st H / 2nd H" flags={m.left.daHalves} />
+                              <FlagList title="DA Tool · Colours" flags={m.left.daColours} />
+                              <FlagList title="DA Tool · Opposites" flags={m.left.opposites} />
+                              <FlagList title="DA Tool · strength / suppress / CS / AVG / PD" flags={m.left.daStrength} limit={10} />
                               <PracticalMap examples={m.left.practical} />
                               <Text style={styles.sideTitle}>Right · Strategy → register the Score</Text>
+                              <View style={styles.registerBox}>
+                                <Text style={styles.registerTitle}>{m.holistic.prediction}</Text>
+                                <Text style={styles.registerScore}>
+                                  Holistic {m.holistic.score}
+                                  {' · '}More {m.holistic.moreGoalsHits}/{m.holistic.moreGoalsPossible}
+                                  {' · '}Less {m.holistic.lessGoalsHits}/{m.holistic.lessGoalsPossible}
+                                  {' · '}Grades {m.holistic.gradeEarned}/{m.holistic.gradeMax}
+                                </Text>
+                                <Text style={styles.registerNote}>{m.holistic.detail}</Text>
+                              </View>
                               <FlagList title="Clear objective" flags={m.right.clearObjective} limit={10} />
                               <FlagList title="Strategy enhanced" flags={m.right.enhanced} />
-                              <FlagList title="Concoction · direction & no direction" flags={m.right.concoction} />
+                              <FlagList title="FACTORS FOR LESS GOALS (8)" flags={m.right.lessGoalsFactors} limit={10} />
+                              <FlagList title="Factors for MORE goals · Character mix" flags={m.right.characterMixFactors} limit={10} />
+                              <FlagList title="More goals concoctions · Sc↑+Conc · Conc+Conc" flags={m.right.moreGoalsConcoctions} />
                               <FlagList title="Concoctions · DA types · FT / 1H / 2H · top tier 60–100%" flags={m.right.concoctionDa} limit={10} />
-                              <FlagList title="Factors for abundance · [abundance agent]" flags={m.right.abundanceAgent} limit={10} />
-                              <FlagList title="Scarcity agent · Peg high" flags={m.right.scarcityAgent} limit={10} />
-                              <FlagList title="Character mix" flags={m.right.characterMixFactors} limit={10} />
+                              <FlagList title="Scarcity agent · Peg high · less path" flags={m.right.scarcityAgent} limit={10} />
+                              <FlagList
+                                title="Factor ledger · identify more vs less"
+                                flags={m.right.factorLedger.map((f) => ({
+                                  ...f,
+                                  label: `${f.callSide === 'more' ? 'MORE' : 'LESS'} · ${f.family} · ${f.label}`,
+                                }))}
+                                limit={16}
+                              />
                               <FlagList title="T1 / T2 / Concoction counting" flags={m.right.teamCounting} />
                               <FlagList title="Group strategy · single calls" flags={m.right.groupSingleCalls} />
                               <FlagList title="Sc/m · Sc% · Sc* · Sc/F as characters · Top / Middle" flags={m.right.scoringCharacters} />
-                              <FlagList title="DA strength · PPG · CS · high vs low AVG · PD" flags={m.right.daStrength} limit={10} />
                               <FlagList title="BTTS strategy impact · good or bad" flags={m.right.strategyImpact} />
                               <FlagList title="Hidden things · big odds" flags={m.right.hiddenThings} />
                               <FlagList title="Sync bookies · balances" flags={m.right.syncBookies} />
@@ -664,10 +682,11 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                             flags={m.left.pegAllocation}
                             limit={16}
                           />
-                          <FlagList title="DA optimisation · Home/Away" flags={m.left.daHomeAway} />
-                          <FlagList title="DA optimisation · 1st H / 2nd H" flags={m.left.daHalves} />
-                          <FlagList title="DA optimisation · Colours" flags={m.left.daColours} />
-                          <FlagList title="DA optimisation · Opposites" flags={m.left.opposites} />
+                          <FlagList title="DA Tool · Home/Away" flags={m.left.daHomeAway} />
+                          <FlagList title="DA Tool · 1st H / 2nd H" flags={m.left.daHalves} />
+                          <FlagList title="DA Tool · Colours" flags={m.left.daColours} />
+                          <FlagList title="DA Tool · Opposites" flags={m.left.opposites} />
+                          <FlagList title="DA Tool · strength / suppress / CS / AVG / PD" flags={m.left.daStrength} limit={10} />
                           <PracticalMap examples={m.left.practical} />
                         </View>
                       ) : null}
@@ -675,17 +694,34 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                       {detailTab === 'strategy' && m.eligible ? (
                         <View style={styles.tabBody}>
                           <Text style={styles.sideTitle}>Right · Strategy → register the Score</Text>
+                          <View style={styles.registerBox}>
+                            <Text style={styles.registerTitle}>{m.holistic.prediction}</Text>
+                            <Text style={styles.registerScore}>
+                              Holistic {m.holistic.score}
+                              {' · '}More {m.holistic.moreGoalsHits}/{m.holistic.moreGoalsPossible}
+                              {' · '}Less {m.holistic.lessGoalsHits}/{m.holistic.lessGoalsPossible}
+                              {' · '}Grades {m.holistic.gradeEarned}/{m.holistic.gradeMax}
+                            </Text>
+                            <Text style={styles.registerNote}>{m.holistic.detail}</Text>
+                          </View>
                           <FlagList title="Clear objective" flags={m.right.clearObjective} limit={10} />
                           <FlagList title="Strategy enhanced" flags={m.right.enhanced} />
-                          <FlagList title="Concoction · direction & no direction" flags={m.right.concoction} />
+                          <FlagList title="FACTORS FOR LESS GOALS (8)" flags={m.right.lessGoalsFactors} limit={10} />
+                          <FlagList title="Factors for MORE goals · Character mix" flags={m.right.characterMixFactors} limit={10} />
+                          <FlagList title="More goals concoctions · Sc↑+Conc · Conc+Conc" flags={m.right.moreGoalsConcoctions} />
                           <FlagList title="Concoctions · DA types · FT / 1H / 2H · top tier 60–100%" flags={m.right.concoctionDa} limit={10} />
-                          <FlagList title="Factors for abundance · [abundance agent]" flags={m.right.abundanceAgent} limit={10} />
-                          <FlagList title="Scarcity agent · Peg high" flags={m.right.scarcityAgent} limit={10} />
-                          <FlagList title="Character mix" flags={m.right.characterMixFactors} limit={10} />
+                          <FlagList title="Scarcity agent · Peg high · less path" flags={m.right.scarcityAgent} limit={10} />
+                          <FlagList
+                            title="Factor ledger · identify more vs less"
+                            flags={m.right.factorLedger.map((f) => ({
+                              ...f,
+                              label: `${f.callSide === 'more' ? 'MORE' : 'LESS'} · ${f.family} · ${f.label}`,
+                            }))}
+                            limit={16}
+                          />
                           <FlagList title="T1 / T2 / Concoction counting" flags={m.right.teamCounting} />
                           <FlagList title="Group strategy · single calls" flags={m.right.groupSingleCalls} />
                           <FlagList title="Sc/m · Sc% · Sc* · Sc/F as characters · Top / Middle" flags={m.right.scoringCharacters} />
-                          <FlagList title="DA strength · PPG · CS · high vs low AVG · PD" flags={m.right.daStrength} limit={10} />
                           <FlagList title="BTTS strategy impact · good or bad" flags={m.right.strategyImpact} />
                           <FlagList title="Hidden things · big odds" flags={m.right.hiddenThings} />
                           <FlagList title="Sync bookies · balances" flags={m.right.syncBookies} />
