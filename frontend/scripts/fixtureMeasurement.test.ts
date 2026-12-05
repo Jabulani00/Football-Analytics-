@@ -110,6 +110,33 @@ console.log('\nFT BTTS · full skeleton boards');
   check('right scarcity flags', m.right.scarcity.length === 2);
   check('right limiting flags', m.right.limiting.length === 2);
   check('right colour verification', m.right.colourVerification.length >= 2);
+  check('abundance agent has 8 factors', m.right.abundanceAgent.length === 8);
+  check('character mix has 7 factors', m.right.characterMixFactors.length === 7);
+  check('concoction DA types present', m.right.concoctionDa.length >= 6);
+  check('scarcity agent has 7 factors', m.right.scarcityAgent.length === 7);
+  check('clear objective board present', m.right.clearObjective.length >= 5);
+  check('T1/T2/concoction counting present', m.right.teamCounting.length === 3);
+  check('scoring as characters present', m.right.scoringCharacters.length === 4);
+  check('DA strength board present', m.right.daStrength.length >= 5);
+  check('Peg importance I–VII', m.right.pegImportance.length === 7);
+  check('hidden things board present', m.right.hiddenThings.length >= 3);
+  check('group / single calls present', m.right.groupSingleCalls.length === 3);
+  check('sync bookies board present', m.right.syncBookies.length >= 2);
+  check('net worth assets/liabilities/balance', m.right.netWorth.length === 3);
+  check('4 separation methods', m.right.fourSeparations.length === 4);
+  check('register includes abundance/mix/DA hits', m.register.possible >= 4 + 8 + 7);
+
+  const withOdds = measureFixture({
+    homeName: 'Alpha', homeId: 1, awayName: 'Bravo', awayId: 2, stats: richStats,
+    odds: {
+      ft_result: { home: 2.4, draw: 3.2, away: 2.9 },
+      btts: { yes: 2.25, no: 1.65 },
+    },
+  });
+  check('big-odds / sync boards read prices', withOdds.right.hiddenThings.some((f) => f.id === 'hid_big_odds')
+    && withOdds.right.syncBookies.some((f) => f.detail.includes('1X2') || f.detail.includes('pending') || f.detail.includes('balanced') || f.detail.includes('off')));
+  check('group call can hit both sides', withOdds.right.groupSingleCalls.find((f) => f.id === 'gs_group')?.ok === true);
+  check('net worth balance present', withOdds.right.netWorth.some((f) => f.id === 'nw_balance'));
 
   check('register score has hits', m.register.hits > 0 && m.register.possible > 0, `${m.register.hits}/${m.register.possible}`);
   check('rule1 has 14 slots', m.rule1.length === 14);

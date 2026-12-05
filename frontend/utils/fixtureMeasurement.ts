@@ -166,6 +166,18 @@ export type SideSnapshot = {
   lastGameScored: boolean | null;
   lastGameConceded: boolean | null;
   last5ScPct: number | null;
+  /** Team AVG vs league average (ordinary FT). */
+  avgGoalsSide: LeagueStatSide | null;
+  /** Team BTTS% vs league average. */
+  bttsSide: LeagueStatSide | null;
+  /** Team Sc% vs league average. */
+  scPctSide: LeagueStatSide | null;
+  over25: number | null;
+  under25: number | null;
+  over25Side: LeagueStatSide | null;
+  under25Side: LeagueStatSide | null;
+  /** 1H goals average (league/team enhance). */
+  htAvgGoals: number | null;
 };
 
 export type Eligibility = {
@@ -232,6 +244,36 @@ export type RightStrategyBoard = {
   scarcity: ToolFlag[];
   limiting: ToolFlag[];
   colourVerification: ToolFlag[];
+  /** Factors for abundance · [abundance agent]. */
+  abundanceAgent: ToolFlag[];
+  /** Character mix factor checklist. */
+  characterMixFactors: ToolFlag[];
+  /** Concoctions · DA types · FT / 1H / 2H · Home vs Away · top tier 60–100%. */
+  concoctionDa: ToolFlag[];
+  /** Scarcity / unders path · league under 2.5 · low AVG · Peg high. */
+  scarcityAgent: ToolFlag[];
+  /** Clear objective · e.g. Over 2.5 / Under 2.5 · league 55%+ or top tier. */
+  clearObjective: ToolFlag[];
+  /** All tools that impact BTTS strategy (good or bad). */
+  strategyImpact: ToolFlag[];
+  /** DA strengths/weakness · PPG · CS+strong suppress · high AVG vs low AVG. */
+  daStrength: ToolFlag[];
+  /** T1 (home) · T2 (away) · concoction counting · 1 point each when found. */
+  teamCounting: ToolFlag[];
+  /** Sc/m · Sc% · Sc* · Sc/F as characters · Top / Middle tier. */
+  scoringCharacters: ToolFlag[];
+  /** Peg component importance formula (Roman I–VII weights). */
+  pegImportance: ToolFlag[];
+  /** Hidden things · big odds · value mismatches. */
+  hiddenThings: ToolFlag[];
+  /** Group strategy call · single calls (Home / Away). */
+  groupSingleCalls: ToolFlag[];
+  /** Sync bookies · balances vs stats lean. */
+  syncBookies: ToolFlag[];
+  /** Net worth · assets & liabilities of the fixture call. */
+  netWorth: ToolFlag[];
+  /** 1H/2H · 4 separation methods · difference · top tier · T/L · T/LL. */
+  fourSeparations: ToolFlag[];
 };
 
 /** Scoring tree · 4 points (each stat = 1). */
@@ -493,6 +535,8 @@ export type MeasureFixtureInput = {
    * only slices when detail:true.
    */
   worldBundles?: { competition: string; stats: TeamStatsExport }[] | null;
+  /** Optional odds board (OddAlerts / fusion) for hidden · sync bookies. */
+  odds?: unknown;
 };
 
 /* ----------------------------------------------------------------- helpers */
@@ -654,6 +698,11 @@ function snapshotFromStats(
   const concLevel = gateOk ? levelForAvgM1(concAvg) : null;
   const character = scLevel && concLevel ? characterFor(scLevel, concLevel) : null;
   const last = lastGameFromFixtures(fixtures, teamId);
+  const avgSide = leagueSideFor(stats, 'ordinary_ft_overall', 'league_avg_ft_overall', 'avg_goals', name);
+  const bttsLeague = leagueSideFor(stats, 'ordinary_ft_overall', 'league_avg_ft_overall', 'btts_yes', name);
+  const scPctLeague = leagueSideFor(stats, 'ordinary_ft_overall', 'league_avg_ft_overall', 'sc_pct', name);
+  const over25Side = leagueSideFor(stats, 'ordinary_ft_overall', 'league_avg_ft_overall', 'over25', name);
+  const under25Side = leagueSideFor(stats, 'ordinary_ft_overall', 'league_avg_ft_overall', 'under25', name);
 
   return {
     team: name,
@@ -683,6 +732,14 @@ function snapshotFromStats(
     concLevel,
     character,
     ...last,
+    avgGoalsSide: avgSide.side,
+    bttsSide: bttsLeague.side,
+    scPctSide: scPctLeague.side,
+    over25: cellNum(overall, 'over25'),
+    under25: cellNum(overall, 'under25'),
+    over25Side: over25Side.side,
+    under25Side: under25Side.side,
+    htAvgGoals: cellNum(ht, 'avg_goals'),
   };
 }
 
@@ -696,6 +753,8 @@ function emptySide(name: string, teamId?: number | null): SideSnapshot {
     sc1hShare: null, sc2hShare: null, conc1hShare: null, conc2hShare: null,
     scLevel: null, concLevel: null, character: null,
     lastGameBtts: null, lastGameScored: null, lastGameConceded: null, last5ScPct: null,
+    avgGoalsSide: null, bttsSide: null, scPctSide: null,
+    over25: null, under25: null, over25Side: null, under25Side: null, htAvgGoals: null,
   };
 }
 
@@ -946,11 +1005,906 @@ function buildLeft(
   };
 }
 
+/** Top-tier band for concoction DA · both calculation ways use 60–100% as up. */
+const TOP_TIER_MIN = 60;
+
+function topTierPct(v: number | null): boolean {
+  return v != null && v >= TOP_TIER_MIN;
+}
+
+function daGapOk(a: number | null, b: number | null): { ok: boolean; gap: number | null; band: string } {
+  if (a == null || b == null) return { ok: false, gap: null, band: 'na' };
+  const gap = Math.abs(a - b);
+  const band = differenceDaBand(gap);
+  return { ok: band === 'da' || band === 'lean', gap, band };
+}
+
+/**
+ * Factors for abundance · [abundance agent]
+ * 1 Stronger enough opponent · 2 CS opponent · 3 Conc↓ / Sc (M) · 4 Limiting
+ * 5 FTS / Sc↓ · 6 Conc↓ vs Sc↓ concoction · 7 Char vs char favour · 8 League avg down
+ */
+function buildAbundanceAgent(
+  home: SideSnapshot,
+  away: SideSnapshot,
+  letter: StrategyLetter | null,
+): ToolFlag[] {
+  const homePpg = home.ppg ?? 0;
+  const awayPpg = away.ppg ?? 0;
+  const stronger = Math.abs(homePpg - awayPpg) >= 0.25 && (homePpg > 0 || awayPpg > 0);
+  const csOpp = (home.csPct ?? 0) >= 40 || (away.csPct ?? 0) >= 40;
+  const concDownScMed = (s: SideSnapshot) =>
+    s.concLevel === 'down' && (s.scLevel === 'mid' || s.scLevel === 'down');
+  // Characters that win with few goals / limit strong opponents: #1 #2 #3
+  const fewGoalChar = (s: SideSnapshot) =>
+    s.character != null && (s.character.n === 1 || s.character.n === 2 || s.character.n === 3);
+  const limDown = (s: SideSnapshot) =>
+    (s.scAvg != null && s.scAvg < 1.0 && (s.ftsPct ?? 0) >= BTTS_PROB_FLOOR) || (s.csPct ?? 0) >= BTTS_PROB_FLOOR;
+  const ftsScDown = (s: SideSnapshot) =>
+    s.scLevel === 'down' || (s.ftsPct ?? 0) >= BTTS_PROB_FLOOR;
+  const concDownVsScDown =
+    (home.concLevel === 'down' && home.scLevel === 'down')
+    || (away.concLevel === 'down' && away.scLevel === 'down')
+    || letter === 'F' || letter === 'E';
+  const charFavour = letter === 'A' || letter === 'B' || letter === 'C' || letter === 'D' || letter === 'E' || letter === 'F';
+  const leagueAvgDown =
+    home.avgGoalsSide === 'below' || away.avgGoalsSide === 'below'
+    || home.bttsSide === 'below' || away.bttsSide === 'below';
+
+  return [
+    {
+      id: 'ab_stronger',
+      label: '1 · Stronger enough opponent',
+      ok: stronger,
+      detail: `PPG H ${fmtAvg(home.ppg)} · A ${fmtAvg(away.ppg)}`,
+    },
+    {
+      id: 'ab_cs_opp',
+      label: '2 · CS opponent',
+      ok: csOpp,
+      detail: `CS% H ${fmtPct(home.csPct)} · A ${fmtPct(away.csPct)}`,
+    },
+    {
+      id: 'ab_conc_down_sc_med',
+      label: '3 · Conc↓ / Sc (M) · limit strong opp · wins with few goals',
+      ok: concDownScMed(home) || concDownScMed(away) || fewGoalChar(home) || fewGoalChar(away),
+      detail: `H ${home.character?.name ?? '—'} · A ${away.character?.name ?? '—'}`,
+    },
+    {
+      id: 'ab_limiting',
+      label: '4 · Limiting stats',
+      ok: limDown(home) || limDown(away) || (home.scAvg ?? 0) >= 1.5 || (away.scAvg ?? 0) >= 1.5,
+      detail: `H Sc ${fmtAvg(home.scAvg)} Conc ${fmtAvg(home.concAvg)} · A Sc ${fmtAvg(away.scAvg)} Conc ${fmtAvg(away.concAvg)}`,
+    },
+    {
+      id: 'ab_fts_sc_down',
+      label: '5 · FTS / Sc↓',
+      ok: ftsScDown(home) || ftsScDown(away),
+      detail: `FTS H ${fmtPct(home.ftsPct)} · A ${fmtPct(away.ftsPct)} · Sc ${home.scLevel ?? '—'}/${away.scLevel ?? '—'}`,
+    },
+    {
+      id: 'ab_conc_vs_sc_down',
+      label: '6 · Conc↓ vs Sc↓ [concoction]',
+      ok: concDownVsScDown,
+      detail: letter ? `letter ${letter}` : `H Sc${home.scLevel ?? '—'}/Conc${home.concLevel ?? '—'} · A Sc${away.scLevel ?? '—'}/Conc${away.concLevel ?? '—'}`,
+    },
+    {
+      id: 'ab_char_favour',
+      label: '7 · Character vs character favour',
+      ok: charFavour && letter != null,
+      detail: letter ? `Strategy letter ${letter}` : 'no letter',
+    },
+    {
+      id: 'ab_league_avg_down',
+      label: '8 · League average down · team < league avg',
+      ok: leagueAvgDown,
+      detail: `AVG side H ${home.avgGoalsSide ?? '—'} · A ${away.avgGoalsSide ?? '—'} · BTTS side H ${home.bttsSide ?? '—'} · A ${away.bttsSide ?? '—'}`,
+    },
+  ];
+}
+
+/**
+ * Character mix factors
+ * 1 Conc↑ (least CS) · 2 Sc↑ · 3 Power forces character to opponent
+ * 4 Char vs char favour · 5 Sc↑ vs Conc↑ · 6 Enabling stats · 7 Avg down vs league
+ */
+function buildCharacterMixFactors(
+  home: SideSnapshot,
+  away: SideSnapshot,
+  letter: StrategyLetter | null,
+): ToolFlag[] {
+  const concUpLeastCs = (s: SideSnapshot) =>
+    s.concLevel === 'up' || ((s.csPct ?? 100) <= 25 && (s.concPct ?? 0) >= 60);
+  const scUp = (s: SideSnapshot) => s.scLevel === 'up' || (s.scAvg ?? 0) >= 1.5;
+  // Power forces character onto opponent — dominator / suppressor / BTTS&win top dogs
+  const powerForce = (s: SideSnapshot) =>
+    s.character != null && (s.character.n === 1 || s.character.n === 2 || s.character.n === 5 || s.character.n === 8);
+  const scUpVsConcUp =
+    (scUp(home) && concUpLeastCs(away)) || (scUp(away) && concUpLeastCs(home))
+    || (scUp(home) && concUpLeastCs(home)) || (scUp(away) && concUpLeastCs(away));
+  const enabling =
+    (home.scPct ?? 0) >= 60 || (away.scPct ?? 0) >= 60
+    || home.scPctSide === 'above' || away.scPctSide === 'above'
+    || home.bttsSide === 'above' || away.bttsSide === 'above'
+    || (home.overallBtts ?? 0) >= 60 || (away.overallBtts ?? 0) >= 60;
+  const avgDownVsLeague =
+    home.avgGoalsSide === 'below' || away.avgGoalsSide === 'below';
+
+  return [
+    {
+      id: 'cm_conc_up',
+      label: '1 · Conc↑ [least CS teams]',
+      ok: concUpLeastCs(home) || concUpLeastCs(away),
+      detail: `Conc H ${home.concLevel ?? '—'} CS ${fmtPct(home.csPct)} · A ${away.concLevel ?? '—'} CS ${fmtPct(away.csPct)}`,
+    },
+    {
+      id: 'cm_sc_up',
+      label: '2 · Sc↑ teams',
+      ok: scUp(home) || scUp(away),
+      detail: `Sc H ${home.scLevel ?? '—'} ${fmtAvg(home.scAvg)} · A ${away.scLevel ?? '—'} ${fmtAvg(away.scAvg)}`,
+    },
+    {
+      id: 'cm_power_force',
+      label: '3 · Power forces character to opponent',
+      ok: powerForce(home) || powerForce(away),
+      detail: `H #${home.character?.n ?? '—'} ${home.character?.name ?? ''} · A #${away.character?.n ?? '—'} ${away.character?.name ?? ''}`,
+    },
+    {
+      id: 'cm_char_favour',
+      label: '4 · Character vs Character favour',
+      ok: letter != null,
+      detail: letter ? `Strategy letter ${letter}` : 'no letter',
+    },
+    {
+      id: 'cm_sc_vs_conc_up',
+      label: '5 · Sc↑ vs Conc↑',
+      ok: scUpVsConcUp,
+      detail: `H Sc${home.scLevel ?? '—'}/Conc${home.concLevel ?? '—'} · A Sc${away.scLevel ?? '—'}/Conc${away.concLevel ?? '—'}`,
+    },
+    {
+      id: 'cm_enabling',
+      label: '6 · Enabling stats · Sc% / league high',
+      ok: enabling,
+      detail: `Sc% H ${fmtPct(home.scPct)} (${home.scPctSide ?? '—'}) · A ${fmtPct(away.scPct)} (${away.scPctSide ?? '—'})`,
+    },
+    {
+      id: 'cm_avg_down_league',
+      label: '7 · Avg down team vs league average',
+      ok: avgDownVsLeague,
+      detail: `AVG side H ${home.avgGoalsSide ?? '—'} · A ${away.avgGoalsSide ?? '—'}`,
+    },
+  ];
+}
+
+/**
+ * Concoctions · DA types
+ * FT / 1H / 2H · Home vs Away
+ * Both ways: M1 top-tier 60–100% · and gap (DA) lean
+ */
+function buildConcoctionDa(
+  home: SideSnapshot,
+  away: SideSnapshot,
+  left: LeftToolsBoard | null,
+): ToolFlag[] {
+  const ft = daGapOk(home.venueBtts, away.venueBtts);
+  const h1 = daGapOk(home.htBtts, away.htBtts);
+  const h2 = daGapOk(home.h2Btts, away.h2Btts);
+  const ftTop = topTierPct(home.venueBtts) || topTierPct(away.venueBtts);
+  const h1Top = topTierPct(home.htBtts) || topTierPct(away.htBtts);
+  const h2Top = topTierPct(home.h2Btts) || topTierPct(away.h2Btts);
+  const leftHa = left?.daHomeAway.filter((f) => f.ok).length ?? 0;
+  const leftHf = left?.daHalves.filter((f) => f.ok).length ?? 0;
+
+  return [
+    {
+      id: 'cda_ft_ha',
+      label: 'DA · Full time · Home vs Away',
+      ok: ft.ok || leftHa > 0,
+      detail: `venue BTTS H ${fmtPct(home.venueBtts)} · A ${fmtPct(away.venueBtts)} · Δ${ft.gap == null ? '—' : Math.round(ft.gap)} (${ft.band})`,
+    },
+    {
+      id: 'cda_1h_ha',
+      label: 'DA · 1st half · Home vs Away',
+      ok: h1.ok || leftHf > 0,
+      detail: `1H BTTS H ${fmtPct(home.htBtts)} · A ${fmtPct(away.htBtts)} · Δ${h1.gap == null ? '—' : Math.round(h1.gap)} (${h1.band})`,
+    },
+    {
+      id: 'cda_2h_ha',
+      label: 'DA · 2nd half · Home vs Away',
+      ok: h2.ok || leftHf > 0,
+      detail: `2H BTTS H ${fmtPct(home.h2Btts)} · A ${fmtPct(away.h2Btts)} · Δ${h2.gap == null ? '—' : Math.round(h2.gap)} (${h2.band})`,
+    },
+    {
+      id: 'cda_top_ft',
+      label: 'Top tier way · FT 60–100%',
+      ok: ftTop,
+      detail: `H ${fmtPct(home.venueBtts)} · A ${fmtPct(away.venueBtts)} · M1 up band`,
+    },
+    {
+      id: 'cda_top_1h',
+      label: 'Top tier way · 1H 60–100%',
+      ok: h1Top,
+      detail: `H ${fmtPct(home.htBtts)} · A ${fmtPct(away.htBtts)}`,
+    },
+    {
+      id: 'cda_top_2h',
+      label: 'Top tier way · 2H 60–100%',
+      ok: h2Top,
+      detail: `H ${fmtPct(home.h2Btts)} · A ${fmtPct(away.h2Btts)}`,
+    },
+    {
+      id: 'cda_both_ways',
+      label: 'Both ways of calculation · gap DA + top-tier 60–100%',
+      ok: (ft.ok || h1.ok || h2.ok || leftHa > 0 || leftHf > 0) && (ftTop || h1Top || h2Top),
+      detail: 'Way 1 · Home−Away difference · Way 2 · Top tier M1 60–100%',
+    },
+  ];
+}
+
+/** Pct → character tier (Top ≥60 · Middle ≥40 · else bottom). */
+function pctTier(v: number | null): 'Top tier' | 'Middle tier' | 'Bottom tier' | null {
+  if (v == null) return null;
+  if (v >= 60) return 'Top tier';
+  if (v >= 40) return 'Middle tier';
+  return 'Bottom tier';
+}
+
+function avgTier(level: CharLevel | null): 'Top tier' | 'Middle tier' | 'Bottom tier' | null {
+  if (!level) return null;
+  if (level === 'up') return 'Top tier';
+  if (level === 'mid') return 'Middle tier';
+  return 'Bottom tier';
+}
+
+/** Scarcity path · Peg high for unders / low-goal calls. */
+function buildScarcityAgent(
+  home: SideSnapshot,
+  away: SideSnapshot,
+  letter: StrategyLetter | null,
+  approach: GoalsApproach,
+): ToolFlag[] {
+  const goalsDown = approach === 'down';
+  const underHigh = (s: SideSnapshot) => (s.under25 ?? 0) >= 55 || s.under25Side === 'above';
+  const lowAvg = (s: SideSnapshot) => (s.avgGoals ?? 99) < 2.3 || s.avgGoalsSide === 'below';
+  const triggerRespect = (s: SideSnapshot) =>
+    goalsDown
+      ? (s.scAvg ?? 0) < 1.2 || (s.concAvg ?? 0) < 1.2
+      : (s.scAvg ?? 0) >= 1 && (s.concAvg ?? 0) >= 1;
+  const charRespect = goalsDown
+    ? letter === 'E' || letter === 'F' || letter === 'D'
+    : letter === 'A' || letter === 'B' || letter === 'C';
+  const last5Support = goalsDown
+    ? (home.last5Btts ?? 100) < 50 || (away.last5Btts ?? 100) < 50
+    : (home.last5Btts ?? 0) >= 60 || (away.last5Btts ?? 0) >= 60
+      || (home.last5ScPct ?? 0) >= 60 || (away.last5ScPct ?? 0) >= 60;
+  const scarcityExplained =
+    lowAvg(home) || lowAvg(away)
+    || (home.csPct ?? 0) >= 35 || (away.csPct ?? 0) >= 35
+    || (home.ftsPct ?? 0) >= 35 || (away.ftsPct ?? 0) >= 35;
+  const scarcityUnexplained = last5Support && goalsDown && !scarcityExplained;
+  const assurerity = goalsDown
+    ? (home.last5Btts ?? 100) < 50 && (away.last5Btts ?? 100) < 50
+    : ((home.last5Btts ?? 0) >= 60 || (home.last5ScPct ?? 0) >= 60)
+      && ((away.last5Btts ?? 0) >= 60 || (away.last5ScPct ?? 0) >= 60);
+  const halfRel = (s: SideSnapshot) =>
+    s.htBtts != null && s.h2Btts != null && Math.max(s.htBtts, s.h2Btts) >= 40;
+  const halfDom = (s: SideSnapshot) =>
+    s.htBtts != null && s.h2Btts != null && Math.abs(s.htBtts - s.h2Btts) >= 15;
+  // 0-0 HT 20% or less · proxy: 1H BTTS ≤20 or 1H AVG ≤0.6
+  const zeroZeroHtLean =
+    (home.htBtts ?? 100) <= 20 || (away.htBtts ?? 100) <= 20
+    || (home.htAvgGoals ?? 99) <= 0.6 || (away.htAvgGoals ?? 99) <= 0.6;
+
+  return [
+    {
+      id: 'sc_u25_high',
+      label: '1 · League under 2.5 high',
+      ok: underHigh(home) || underHigh(away),
+      detail: `U2.5 H ${fmtPct(home.under25)} · A ${fmtPct(away.under25)}`,
+    },
+    {
+      id: 'sc_triggers',
+      label: '2 · Triggers (Home/Away) respect strategy · concoction scarcity',
+      ok: triggerRespect(home) || triggerRespect(away),
+      detail: `H Sc ${fmtAvg(home.scAvg)} Conc ${fmtAvg(home.concAvg)} · A Sc ${fmtAvg(away.scAvg)} Conc ${fmtAvg(away.concAvg)}`,
+    },
+    {
+      id: 'sc_chars',
+      label: '3 · Characters respect strategy',
+      ok: charRespect && letter != null,
+      detail: letter ? `letter ${letter}` : 'no letter',
+    },
+    {
+      id: 'sc_low_avg',
+      label: '4 · Overall low AVG · team & league',
+      ok: lowAvg(home) || lowAvg(away),
+      detail: `AVG H ${fmtAvg(home.avgGoals)} (${home.avgGoalsSide ?? '—'}) · A ${fmtAvg(away.avgGoals)} (${away.avgGoalsSide ?? '—'})`,
+    },
+    {
+      id: 'sc_enhance',
+      label: '5 · Enhance strategy · 0-0 HT ≤20% / 1H high AVG',
+      ok: goalsDown
+        ? zeroZeroHtLean || (home.htBtts ?? 100) <= 35 || (away.htBtts ?? 100) <= 35
+        : (home.htAvgGoals ?? 0) >= 1.1 || (away.htAvgGoals ?? 0) >= 1.1 || (home.overallBtts ?? 0) >= 55,
+      detail: goalsDown
+        ? `0-0 HT lean · 1H BTTS H ${fmtPct(home.htBtts)} · A ${fmtPct(away.htBtts)} · 1H AVG H ${fmtAvg(home.htAvgGoals)} · A ${fmtAvg(away.htAvgGoals)}`
+        : `1H AVG H ${fmtAvg(home.htAvgGoals)} · A ${fmtAvg(away.htAvgGoals)}`,
+    },
+    {
+      id: 'sc_last5',
+      label: '6 · Last 5 · Sc% high · explained/unexplained · assurerity',
+      ok: last5Support || assurerity,
+      detail: `L5 BTTS H ${fmtPct(home.last5Btts)} · A ${fmtPct(away.last5Btts)} · Sc% H ${fmtPct(home.last5ScPct)} · A ${fmtPct(away.last5ScPct)} · ${
+        scarcityUnexplained ? 'unexplained scarcity' : scarcityExplained ? 'explained' : '—'
+      } · assurerity ${assurerity ? 'yes' : 'no'}`,
+    },
+    {
+      id: 'sc_half_rel',
+      label: '7 · 1H / 2H relations · dominance · evaluate both · Peg high',
+      ok: halfRel(home) || halfRel(away) || halfDom(home) || halfDom(away),
+      detail: `H 1H ${fmtPct(home.htBtts)}/2H ${fmtPct(home.h2Btts)}${halfDom(home) ? ' · dom' : ''} · A 1H ${fmtPct(away.htBtts)}/2H ${fmtPct(away.h2Btts)}${halfDom(away) ? ' · dom' : ''}`,
+    },
+  ];
+}
+
+/** Clear objective · Over 2.5 / Under 2.5 · gate already outside. */
+function buildClearObjective(
+  home: SideSnapshot,
+  away: SideSnapshot,
+  letter: StrategyLetter | null,
+  approach: GoalsApproach,
+): ToolFlag[] {
+  const goalsUp = approach === 'up';
+  const obj = goalsUp ? 'Over 2.5 goals' : 'Under 2.5 goals';
+  const leagueHigh = goalsUp
+    ? (home.over25 ?? 0) >= 55 || (away.over25 ?? 0) >= 55
+    : (home.under25 ?? 0) >= 55 || (away.under25 ?? 0) >= 55;
+  const topTier = goalsUp
+    ? topTierPct(home.over25) || topTierPct(away.over25) || topTierPct(home.overallBtts) || topTierPct(away.overallBtts)
+    : topTierPct(home.under25) || topTierPct(away.under25);
+  const charFavour = goalsUp
+    ? letter === 'A' || letter === 'B' || letter === 'C'
+    : letter === 'E' || letter === 'F';
+  const homeAwayCall = goalsUp
+    ? (home.venueBtts ?? 0) >= 55 || (away.venueBtts ?? 0) >= 55
+    : (home.venueBtts ?? 100) < 50 || (away.venueBtts ?? 100) < 50;
+  const highVsLowAvg =
+    (home.avgGoals != null && away.avgGoals != null
+      && Math.abs(home.avgGoals - away.avgGoals) >= 0.4);
+  const gapLine = home.character && away.character
+    ? Math.abs(home.character.n - away.character.n)
+    : null;
+
+  return [
+    {
+      id: 'obj_clear',
+      label: `1 · Clear objective · ${obj}`,
+      ok: true,
+      detail: goalsUp ? 'goals ↑ / BTTS & Over lean' : 'goals ↓ / Under lean',
+    },
+    {
+      id: 'obj_league_55',
+      label: goalsUp
+        ? '5 · League stats high Over 2.5 · 55% or more'
+        : '5 · League stats high Under 2.5 · 55% or more',
+      ok: leagueHigh,
+      detail: goalsUp
+        ? `O2.5 H ${fmtPct(home.over25)} · A ${fmtPct(away.over25)}`
+        : `U2.5 H ${fmtPct(home.under25)} · A ${fmtPct(away.under25)}`,
+    },
+    {
+      id: 'obj_top_tier',
+      label: '2nd way · Top tier leagues / teams · 60–100%',
+      ok: topTier,
+      detail: 'M1 top-tier band on objective %',
+    },
+    {
+      id: 'obj_chars_gap',
+      label: '2 · Characters that favour · number line / gap analysis',
+      ok: charFavour && letter != null,
+      detail: letter
+        ? `letter ${letter}${gapLine != null ? ` · char gap ${gapLine}` : ''}`
+        : 'no letter',
+    },
+    {
+      id: 'obj_ha_call',
+      label: 'Home/Away call to favour strategy · concoction abundance/scarcity',
+      ok: homeAwayCall,
+      detail: `venue BTTS H ${fmtPct(home.venueBtts)} · A ${fmtPct(away.venueBtts)}`,
+    },
+    {
+      id: 'obj_high_vs_low_avg',
+      label: 'Low AVG vs high AVG · fixture contrast',
+      ok: highVsLowAvg,
+      detail: `AVG H ${fmtAvg(home.avgGoals)} · A ${fmtAvg(away.avgGoals)}`,
+    },
+    {
+      id: 'obj_high_avg_use',
+      label: 'The use of high AVG overall',
+      ok: goalsUp
+        ? (home.avgGoals ?? 0) >= 2.6 || (away.avgGoals ?? 0) >= 2.6
+        : (home.avgGoals ?? 99) < 2.3 || (away.avgGoals ?? 99) < 2.3,
+      detail: `AVG H ${fmtAvg(home.avgGoals)} · A ${fmtAvg(away.avgGoals)}`,
+    },
+  ];
+}
+
+function buildStrategyImpact(
+  home: SideSnapshot,
+  away: SideSnapshot,
+  letter: StrategyLetter | null,
+  approach: GoalsApproach,
+): ToolFlag[] {
+  const goalsUp = approach === 'up';
+  const haSupport = goalsUp
+    ? (home.venueBtts ?? 0) >= 55 && (away.venueBtts ?? 0) >= 55
+    : (home.venueBtts ?? 100) < 55 && (away.venueBtts ?? 100) < 55;
+  const limBadForBtts = (home.csPct ?? 0) >= 40 || (away.csPct ?? 0) >= 40
+    || (home.ftsPct ?? 0) >= 40 || (away.ftsPct ?? 0) >= 40;
+  const limGoodForBtts = (home.scAvg ?? 0) >= 1.2 && (away.scAvg ?? 0) >= 1.2
+    && (home.concAvg ?? 0) >= 1.0 && (away.concAvg ?? 0) >= 1.0;
+  return [
+    {
+      id: 'imp_ha_behavior',
+      label: 'Home & Away behaviour support the strategy',
+      ok: haSupport,
+      detail: `H ${fmtPct(home.venueBtts)} · A ${fmtPct(away.venueBtts)}`,
+    },
+    {
+      id: 'imp_btts_good',
+      label: 'Tools impact BTTS · good (Sc/Conc trigger both ways)',
+      ok: limGoodForBtts,
+      detail: `H Sc ${fmtAvg(home.scAvg)} Conc ${fmtAvg(home.concAvg)} · A Sc ${fmtAvg(away.scAvg)} Conc ${fmtAvg(away.concAvg)}`,
+    },
+    {
+      id: 'imp_btts_bad',
+      label: 'Tools impact BTTS · bad (CS / FTS high)',
+      ok: limBadForBtts,
+      detail: `CS H ${fmtPct(home.csPct)} · A ${fmtPct(away.csPct)} · FTS H ${fmtPct(home.ftsPct)} · A ${fmtPct(away.ftsPct)}`,
+    },
+    {
+      id: 'imp_char_stronger',
+      label: 'Character on its own · which team is stronger',
+      ok: home.character != null && away.character != null,
+      detail: home.ppg != null && away.ppg != null
+        ? `${(home.ppg >= away.ppg ? 'Home' : 'Away')} stronger by PPG · chars #${home.character?.n} vs #${away.character?.n}`
+        : `chars #${home.character?.n ?? '—'} vs #${away.character?.n ?? '—'}`,
+    },
+    {
+      id: 'imp_letter',
+      label: 'Strategy letter vs Power dynamics compare',
+      ok: letter != null,
+      detail: letter ? `letter ${letter} · sync with PD when standings loaded` : 'no letter',
+    },
+  ];
+}
+
+function buildDaStrength(home: SideSnapshot, away: SideSnapshot): ToolFlag[] {
+  const homeStronger = (home.ppg ?? 0) > (away.ppg ?? 0) + 0.15;
+  const awayStronger = (away.ppg ?? 0) > (home.ppg ?? 0) + 0.15;
+  const stronger = homeStronger ? home : awayStronger ? away : null;
+  const weaker = homeStronger ? away : awayStronger ? home : null;
+  const csOpp = weaker != null && (weaker.csPct ?? 0) >= 35;
+  const csStrongSuppress = stronger != null && (stronger.csPct ?? 0) >= 35 && (stronger.scLevel === 'mid' || stronger.scLevel === 'down' || stronger.concLevel === 'down');
+  const ppgUp = (home.ppg ?? 0) >= 1.5 || (away.ppg ?? 0) >= 1.5;
+  const ppgDown = (home.ppg ?? 99) < 1.0 || (away.ppg ?? 99) < 1.0;
+  const highVsLow = home.avgGoals != null && away.avgGoals != null
+    && Math.abs(home.avgGoals - away.avgGoals) >= 0.5;
+
+  return [
+    {
+      id: 'das_ppg',
+      label: 'DA · PPG up or down · strength / weakness',
+      ok: ppgUp || ppgDown,
+      detail: `PPG H ${fmtAvg(home.ppg)} · A ${fmtAvg(away.ppg)}`,
+    },
+    {
+      id: 'das_stronger_suppress',
+      label: 'Stronger opponent · level of suppression',
+      ok: stronger != null && (stronger.concLevel === 'down' || stronger.character?.n === 1 || stronger.character?.n === 2 || stronger.character?.n === 3),
+      detail: stronger
+        ? `${stronger.team} · ${stronger.character?.name ?? '—'} · Conc ${stronger.concLevel ?? '—'}`
+        : 'no clear stronger side',
+    },
+    {
+      id: 'das_cs_opp',
+      label: 'Clean sheet opponent · reduces',
+      ok: csOpp,
+      detail: weaker ? `${weaker.team} CS% ${fmtPct(weaker.csPct)}` : '—',
+    },
+    {
+      id: 'das_cs_strong',
+      label: 'Clean sheet opponent + strong · suppress',
+      ok: csStrongSuppress,
+      detail: stronger ? `${stronger.team} CS% ${fmtPct(stronger.csPct)} · Sc ${stronger.scLevel ?? '—'}` : '—',
+    },
+    {
+      id: 'das_high_low_avg',
+      label: 'High AVG vs low AVG',
+      ok: highVsLow,
+      detail: `AVG H ${fmtAvg(home.avgGoals)} · A ${fmtAvg(away.avgGoals)}`,
+    },
+    {
+      id: 'das_pd_fixture',
+      label: 'Power dynamics of fixture · compare with characters',
+      ok: home.character != null && away.character != null && (home.ppg != null || away.ppg != null),
+      detail: `chars #${home.character?.n ?? '—'}×#${away.character?.n ?? '—'} · PPG gap ${home.ppg != null && away.ppg != null ? Math.abs(home.ppg - away.ppg).toFixed(2) : '—'}`,
+    },
+  ];
+}
+
+/** Counting way · T1=1 · T2=1 · concoction=1 when condition found. */
+function buildTeamCounting(
+  home: SideSnapshot,
+  away: SideSnapshot,
+  letter: StrategyLetter | null,
+  approach: GoalsApproach,
+  rightPartial: { concoction: ToolFlag[]; trigger: ToolFlag[] },
+): ToolFlag[] {
+  const goalsUp = approach === 'up';
+  const sideHit = (s: SideSnapshot) => {
+    let n = 0;
+    if (goalsUp ? (s.venueBtts ?? 0) >= 55 : (s.venueBtts ?? 100) < 50) n += 1;
+    if (goalsUp ? (s.scAvg ?? 0) >= 1 : (s.scAvg ?? 99) < 1.2) n += 1;
+    if (goalsUp ? (s.last5ScPct ?? 0) >= 60 || (s.last5Btts ?? 0) >= 60 : (s.last5Btts ?? 100) < 50) n += 1;
+    if (s.character != null) n += 1;
+    return n;
+  };
+  const t1 = sideHit(home);
+  const t2 = sideHit(away);
+  const t1Ok = t1 >= 1;
+  const t2Ok = t2 >= 1;
+  const concOk = rightPartial.concoction.some((f) => f.ok);
+  return [
+    {
+      id: 'cnt_t1',
+      label: `T1 (Home) · ${t1} conditions found · ${t1Ok ? '1' : '0'} point`,
+      ok: t1Ok,
+      detail: `${home.team} · venue/Sc/L5/char checks`,
+    },
+    {
+      id: 'cnt_t2',
+      label: `T2 (Away) · ${t2} conditions found · ${t2Ok ? '1' : '0'} point`,
+      ok: t2Ok,
+      detail: `${away.team} · venue/Sc/L5/char checks`,
+    },
+    {
+      id: 'cnt_concoction',
+      label: `Concoction also scores · ${concOk ? '1' : '0'} point`,
+      ok: concOk,
+      detail: letter ? `letter ${letter}` : 'direction / no-direction',
+    },
+  ];
+}
+
+/** Sc/m · Sc% · Sc* · Sc/F as characters · Top / Middle tier. */
+function buildScoringCharacters(home: SideSnapshot, away: SideSnapshot): ToolFlag[] {
+  const row = (
+    id: string,
+    label: string,
+    hTier: string | null,
+    aTier: string | null,
+    hDetail: string,
+    aDetail: string,
+  ): ToolFlag => ({
+    id,
+    label,
+    ok: hTier === 'Top tier' || hTier === 'Middle tier' || aTier === 'Top tier' || aTier === 'Middle tier',
+    detail: `H ${hTier ?? '—'} (${hDetail}) · A ${aTier ?? '—'} (${aDetail})`,
+  });
+  return [
+    row('sch_scm', 'Sc/m as character · Top / Middle tier', avgTier(home.scLevel), avgTier(away.scLevel), fmtAvg(home.scAvg), fmtAvg(away.scAvg)),
+    row('sch_scpct', 'Sc% as character · Top / Middle tier', pctTier(home.scPct), pctTier(away.scPct), fmtPct(home.scPct), fmtPct(away.scPct)),
+    row('sch_scstar', 'Sc* (1H↔2H) as character · Top / Middle tier', pctTier(home.sc1hShare), pctTier(away.sc1hShare), `1H ${fmtPct(home.sc1hShare)}/2H ${fmtPct(home.sc2hShare)}`, `1H ${fmtPct(away.sc1hShare)}/2H ${fmtPct(away.sc2hShare)}`),
+    row('sch_scf', 'Sc/F as character · Top / Middle tier', pctTier(home.scoredFirst), pctTier(away.scoredFirst), fmtPct(home.scoredFirst), fmtPct(away.scoredFirst)),
+  ];
+}
+
+/** Peg component points · formula by importance (Roman I=7 … VII=1). */
+function buildPegImportance(): ToolFlag[] {
+  const max = PEG_GROUPS.reduce((s, g) => s + SYSTEM_WEIGHTS[g.id], 0);
+  return PEG_GROUPS.map((g) => {
+    const w = SYSTEM_WEIGHTS[g.id];
+    const share = max > 0 ? Math.round((100 * w) / max) : 0;
+    return {
+      id: `peg_imp_${g.id}`,
+      label: `${g.roman} · ${g.label} · ${w} pts (${share}% of Peg)`,
+      ok: true,
+      detail: g.note,
+    };
+  });
+}
+
+/** Light odds dig — BTTS Yes / Over 2.5 / 1X2 — without pulling the PD engine. */
+function digMarketPrice(odds: unknown, marketKeys: string[], outcomeKeys: string[]): number | null {
+  if (odds == null || typeof odds !== 'object') return null;
+  const bag = odds as Record<string, unknown>;
+  const tryOutcome = (market: unknown): number | null => {
+    if (!market || typeof market !== 'object' || Array.isArray(market)) return null;
+    const row = market as Record<string, unknown>;
+    for (const k of outcomeKeys) {
+      const v = row[k];
+      const n = typeof v === 'number' ? v
+        : v && typeof v === 'object' ? Number((v as Record<string, unknown>).odd
+          ?? (v as Record<string, unknown>).odds
+          ?? (v as Record<string, unknown>).price
+          ?? (v as Record<string, unknown>).decimal)
+        : Number(v);
+      if (Number.isFinite(n) && n >= 1.01) return n;
+    }
+    return null;
+  };
+  for (const key of marketKeys) {
+    const hit = tryOutcome(bag[key]);
+    if (hit != null) return hit;
+  }
+  for (const market of Object.values(bag)) {
+    const hit = tryOutcome(market);
+    if (hit != null) return hit;
+  }
+  return null;
+}
+
+function buildHiddenThings(
+  home: SideSnapshot,
+  away: SideSnapshot,
+  approach: GoalsApproach,
+  odds: unknown,
+): ToolFlag[] {
+  const goalsUp = approach === 'up';
+  const bttsYes = digMarketPrice(odds, ['btts', 'btts_yes', 'both_teams_to_score', 'ft_btts'], ['yes', 'Yes', 'y', '1']);
+  const over25 = digMarketPrice(odds, ['over_under_25', 'ou25', 'goals_ou_25', 'over_25'], ['over', 'Over', 'o', 'yes']);
+  const price = goalsUp ? (bttsYes ?? over25) : digMarketPrice(
+    odds,
+    ['btts', 'btts_yes', 'both_teams_to_score', 'over_under_25', 'ou25'],
+    ['no', 'No', 'n', 'under', 'Under', 'u'],
+  ) ?? (bttsYes != null ? round1(1 / Math.max(0.01, 1 - 1 / bttsYes)) : null);
+  const bigOdds = price != null && price >= 2.1;
+  const statsLean = goalsUp
+    ? (home.venueBtts ?? 0) >= 55 && (away.venueBtts ?? 0) >= 55
+    : (home.under25 ?? 0) >= 55 || (away.under25 ?? 0) >= 55 || (home.avgGoals ?? 99) < 2.3;
+  const charVsPpg =
+    home.character != null && away.character != null && home.ppg != null && away.ppg != null
+    && ((home.character.n < away.character.n && home.ppg < away.ppg)
+      || (away.character.n < home.character.n && away.ppg < home.ppg));
+  const avgContrast = home.avgGoals != null && away.avgGoals != null
+    && Math.abs(home.avgGoals - away.avgGoals) >= 0.5;
+
+  return [
+    {
+      id: 'hid_big_odds',
+      label: 'Hidden · big odds on objective',
+      ok: bigOdds && statsLean,
+      detail: price != null
+        ? `price ${price.toFixed(2)} · stats lean ${statsLean ? 'yes' : 'no'}`
+        : 'odds pending · board ready when prices load',
+    },
+    {
+      id: 'hid_char_ppg',
+      label: 'Hidden · character vs PPG mismatch',
+      ok: charVsPpg,
+      detail: `chars #${home.character?.n ?? '—'}×#${away.character?.n ?? '—'} · PPG H ${fmtAvg(home.ppg)} · A ${fmtAvg(away.ppg)}`,
+    },
+    {
+      id: 'hid_avg_contrast',
+      label: 'Hidden · low AVG vs high AVG texture',
+      ok: avgContrast,
+      detail: `AVG H ${fmtAvg(home.avgGoals)} · A ${fmtAvg(away.avgGoals)}`,
+    },
+  ];
+}
+
+function buildGroupSingleCalls(
+  home: SideSnapshot,
+  away: SideSnapshot,
+  approach: GoalsApproach,
+  letter: StrategyLetter | null,
+): ToolFlag[] {
+  const goalsUp = approach === 'up';
+  const sideHit = (s: SideSnapshot) => {
+    let n = 0;
+    if (goalsUp ? (s.venueBtts ?? 0) >= 55 : (s.venueBtts ?? 100) < 50) n += 1;
+    if (goalsUp ? (s.scAvg ?? 0) >= 1 : (s.scAvg ?? 99) < 1.2) n += 1;
+    if (goalsUp ? (s.last5ScPct ?? 0) >= 60 || (s.last5Btts ?? 0) >= 60 : (s.last5Btts ?? 100) < 50) n += 1;
+    if (s.character != null) n += 1;
+    return n;
+  };
+  const t1 = sideHit(home);
+  const t2 = sideHit(away);
+  return [
+    {
+      id: 'gs_group',
+      label: 'Group strategy call · both sides favour',
+      ok: t1 >= 1 && t2 >= 1,
+      detail: `T1 ${t1} · T2 ${t2}${letter ? ` · letter ${letter}` : ''}`,
+    },
+    {
+      id: 'gs_single_home',
+      label: 'Single call · Home (T1)',
+      ok: t1 >= 1 && t2 < 1,
+      detail: `${home.team} · ${t1} conditions`,
+    },
+    {
+      id: 'gs_single_away',
+      label: 'Single call · Away (T2)',
+      ok: t2 >= 1 && t1 < 1,
+      detail: `${away.team} · ${t2} conditions`,
+    },
+  ];
+}
+
+function buildSyncBookies(
+  home: SideSnapshot,
+  away: SideSnapshot,
+  approach: GoalsApproach,
+  odds: unknown,
+): ToolFlag[] {
+  const goalsUp = approach === 'up';
+  const homeWin = digMarketPrice(odds, ['ft_result', '1x2', 'match_result', 'full_time', 'ft'], ['home', '1', 'Home', 'home_win']);
+  const awayWin = digMarketPrice(odds, ['ft_result', '1x2', 'match_result', 'full_time', 'ft'], ['away', '2', 'Away', 'away_win']);
+  const homeStronger = (home.ppg ?? 0) > (away.ppg ?? 0) + 0.1;
+  const awayStronger = (away.ppg ?? 0) > (home.ppg ?? 0) + 0.1;
+  const priced = homeWin != null && awayWin != null;
+  const bookieAgrees = priced
+    && ((homeStronger && homeWin < awayWin) || (awayStronger && awayWin < homeWin)
+      || (!homeStronger && !awayStronger && Math.abs(homeWin - awayWin) < 0.35));
+  const bttsYes = digMarketPrice(odds, ['btts', 'btts_yes', 'both_teams_to_score', 'ft_btts'], ['yes', 'Yes', 'y']);
+  const statsBtts = ((home.venueBtts ?? 0) + (away.venueBtts ?? 0)) / 2;
+  const marketBalanced = bttsYes != null && (
+    goalsUp
+      ? (statsBtts >= 55 && bttsYes <= 2.05) || (statsBtts < 50 && bttsYes >= 2.1)
+      : (statsBtts < 50 && bttsYes >= 1.9) || (statsBtts >= 55 && bttsYes <= 1.85)
+  );
+
+  return [
+    {
+      id: 'sync_1x2',
+      label: 'Sync bookies · 1X2 balances PPG / strength',
+      ok: bookieAgrees === true,
+      detail: priced
+        ? `1X2 H ${homeWin!.toFixed(2)} · A ${awayWin!.toFixed(2)} · PPG H ${fmtAvg(home.ppg)} · A ${fmtAvg(away.ppg)} · ${bookieAgrees ? 'balanced' : 'off'}`
+        : 'odds pending · sync when 1X2 loads',
+    },
+    {
+      id: 'sync_objective',
+      label: 'Sync bookies · objective market vs stats lean',
+      ok: marketBalanced === true,
+      detail: bttsYes != null
+        ? `BTTS Yes ${bttsYes.toFixed(2)} · venue mean ${Math.round(statsBtts)}%`
+        : 'objective price pending',
+    },
+  ];
+}
+
+/** Net worth · assets (favour strategy) − liabilities (against). */
+function buildNetWorth(
+  home: SideSnapshot,
+  away: SideSnapshot,
+  approach: GoalsApproach,
+  letter: StrategyLetter | null,
+): ToolFlag[] {
+  const goalsUp = approach === 'up';
+  const assets: string[] = [];
+  const liabilities: string[] = [];
+  const push = (ok: boolean, bag: string[], label: string) => { if (ok) bag.push(label); };
+
+  push(goalsUp ? (home.venueBtts ?? 0) >= 55 : (home.venueBtts ?? 100) < 50, assets, 'Home venue');
+  push(goalsUp ? (away.venueBtts ?? 0) >= 55 : (away.venueBtts ?? 100) < 50, assets, 'Away venue');
+  push(goalsUp ? (home.scAvg ?? 0) >= 1 && (away.scAvg ?? 0) >= 1 : (home.scAvg ?? 99) < 1.2 || (away.scAvg ?? 99) < 1.2, assets, 'Sc trigger');
+  push(goalsUp
+    ? letter === 'A' || letter === 'B' || letter === 'C'
+    : letter === 'E' || letter === 'F' || letter === 'D', assets, 'Letter');
+  push(goalsUp
+    ? (home.avgGoals ?? 0) >= 2.6 || (away.avgGoals ?? 0) >= 2.6
+    : (home.avgGoals ?? 99) < 2.3 || (away.avgGoals ?? 99) < 2.3, assets, 'AVG lean');
+  push((home.last5Btts ?? 0) >= 60 || (away.last5Btts ?? 0) >= 60 || (home.last5ScPct ?? 0) >= 60, assets, 'Last 5');
+
+  push((home.csPct ?? 0) >= 40 || (away.csPct ?? 0) >= 40, liabilities, 'CS high');
+  push((home.ftsPct ?? 0) >= 40 || (away.ftsPct ?? 0) >= 40, liabilities, 'FTS high');
+  push(goalsUp && ((home.avgGoals ?? 99) < 2.2 || (away.avgGoals ?? 99) < 2.2), liabilities, 'Low AVG vs ↑');
+  push(!goalsUp && ((home.avgGoals ?? 0) >= 2.8 || (away.avgGoals ?? 0) >= 2.8), liabilities, 'High AVG vs ↓');
+  push(goalsUp && (letter === 'E' || letter === 'F'), liabilities, 'Letter against ↑');
+  push(!goalsUp && (letter === 'A' || letter === 'B'), liabilities, 'Letter against ↓');
+
+  const a = assets.length;
+  const l = liabilities.length;
+  const net = a - l;
+  return [
+    {
+      id: 'nw_assets',
+      label: `Assets · ${a}`,
+      ok: a > 0,
+      detail: assets.length ? assets.join(' · ') : 'none',
+    },
+    {
+      id: 'nw_liabilities',
+      label: `Liabilities · ${l}`,
+      ok: l > 0,
+      detail: liabilities.length ? liabilities.join(' · ') : 'none',
+    },
+    {
+      id: 'nw_balance',
+      label: `Net worth · ${net >= 0 ? '+' : ''}${net}`,
+      ok: net > 0,
+      detail: `assets ${a} − liabilities ${l} · ${net > 0 ? 'positive call' : net === 0 ? 'flat' : 'negative call'}`,
+    },
+  ];
+}
+
+/**
+ * 4 separation methods · both sides vs objective:
+ * 1 Difference grade · 2 Top tier · 3 Within the league (T/L) · 4 Amongst leagues (T/LL)
+ */
+function buildFourSeparations(
+  home: SideSnapshot,
+  away: SideSnapshot,
+  approach: GoalsApproach,
+  left: LeftToolsBoard | null,
+): ToolFlag[] {
+  const goalsUp = approach === 'up';
+  const hVal = goalsUp ? home.venueBtts : home.under25 ?? (home.avgGoals != null ? Math.max(0, 100 - home.avgGoals * 25) : null);
+  const aVal = goalsUp ? away.venueBtts : away.under25 ?? (away.avgGoals != null ? Math.max(0, 100 - away.avgGoals * 25) : null);
+  const gap = hVal != null && aVal != null ? Math.abs(hVal - aVal) : null;
+  const band = gap == null ? '—' : differenceDaBand(gap);
+  const diffOk = gap != null && (band === 'da' || band === 'lean');
+  const topBoth = goalsUp
+    ? topTierPct(home.venueBtts) && topTierPct(away.venueBtts)
+    : ((home.under25 ?? 0) >= 60 || topTierPct(home.under25)) && ((away.under25 ?? 0) >= 60 || topTierPct(away.under25));
+  const topEither = goalsUp
+    ? topTierPct(home.venueBtts) || topTierPct(away.venueBtts)
+    : (home.under25 ?? 0) >= 60 || (away.under25 ?? 0) >= 60;
+  const tlHome = left?.pegReads?.homeTl.normal;
+  const tlAway = left?.pegReads?.awayTl.normal;
+  const withinLeague = !!(tlHome?.position || tlAway?.position);
+  const withinSep =
+    tlHome?.m2Tier != null && tlAway?.m2Tier != null && tlHome.m2Tier !== tlAway.m2Tier;
+  const tllHome = left?.pegReads?.homeTll?.normal;
+  const tllAway = left?.pegReads?.awayTll?.normal;
+  const amongst = !!(tllHome?.position || tllAway?.position);
+  const amongstSep =
+    tllHome?.m2Tier != null && tllAway?.m2Tier != null && tllHome.m2Tier !== tllAway.m2Tier;
+
+  return [
+    {
+      id: 'sep_diff',
+      label: '1 · Difference grade · Home vs Away',
+      ok: diffOk,
+      detail: `Δ${gap == null ? '—' : Math.round(gap)} · ${band}`,
+    },
+    {
+      id: 'sep_top',
+      label: '2 · Top tier · both in relation with objective',
+      ok: topBoth || topEither,
+      detail: goalsUp
+        ? `venue BTTS H ${fmtPct(home.venueBtts)} · A ${fmtPct(away.venueBtts)}${topBoth ? ' · both top' : ' · one top'}`
+        : `U2.5 H ${fmtPct(home.under25)} · A ${fmtPct(away.under25)}`,
+    },
+    {
+      id: 'sep_tl',
+      label: '3 · Within the league · T/L',
+      ok: withinLeague && (withinSep || diffOk),
+      detail: withinLeague
+        ? `H ${tlHome?.position ?? '—'} ${tlHome?.m2Tier ?? ''} · A ${tlAway?.position ?? '—'} ${tlAway?.m2Tier ?? ''}`
+        : 'T/L pending · open detail',
+    },
+    {
+      id: 'sep_tll',
+      label: '4 · Amongst leagues · T/LL',
+      ok: amongst && (amongstSep || diffOk),
+      detail: amongst
+        ? `H ${tllHome?.position ?? '—'} ${tllHome?.m2Tier ?? ''} · A ${tllAway?.position ?? '—'} ${tllAway?.m2Tier ?? ''}`
+        : 'T/LL fills when world bundles load',
+    },
+  ];
+}
+
 function buildRight(
   home: SideSnapshot,
   away: SideSnapshot,
   approach: GoalsApproach,
   letter: StrategyLetter | null,
+  left: LeftToolsBoard | null,
+  odds?: unknown,
 ): RightStrategyBoard {
   const goalsUp = approach === 'up';
 
@@ -1101,7 +2055,29 @@ function buildRight(
     },
   ];
 
-  return { enhanced, concoction, trigger, allowing, hunger, scarcity, limiting, colourVerification };
+  const abundanceAgent = buildAbundanceAgent(home, away, letter);
+  const characterMixFactors = buildCharacterMixFactors(home, away, letter);
+  const concoctionDa = buildConcoctionDa(home, away, left);
+  const scarcityAgent = buildScarcityAgent(home, away, letter, approach);
+  const clearObjective = buildClearObjective(home, away, letter, approach);
+  const strategyImpact = buildStrategyImpact(home, away, letter, approach);
+  const daStrength = buildDaStrength(home, away);
+  const teamCounting = buildTeamCounting(home, away, letter, approach, { concoction, trigger });
+  const scoringCharacters = buildScoringCharacters(home, away);
+  const pegImportance = buildPegImportance();
+  const hiddenThings = buildHiddenThings(home, away, approach, odds);
+  const groupSingleCalls = buildGroupSingleCalls(home, away, approach, letter);
+  const syncBookies = buildSyncBookies(home, away, approach, odds);
+  const netWorth = buildNetWorth(home, away, approach, letter);
+  const fourSeparations = buildFourSeparations(home, away, approach, left);
+
+  return {
+    enhanced, concoction, trigger, allowing, hunger, scarcity, limiting, colourVerification,
+    abundanceAgent, characterMixFactors, concoctionDa,
+    scarcityAgent, clearObjective, strategyImpact, daStrength,
+    teamCounting, scoringCharacters, pegImportance,
+    hiddenThings, groupSingleCalls, syncBookies, netWorth, fourSeparations,
+  };
 }
 
 /**
@@ -1209,12 +2185,32 @@ function buildRegister(
   hits += scoring.points;
   possible += scoring.possible;
 
+  // Factor boards + T1/T2 counting — live hits on the register.
+  const ab = countOk(right.abundanceAgent);
+  const cm = countOk(right.characterMixFactors);
+  const cda = countOk(right.concoctionDa);
+  const sca = countOk(right.scarcityAgent);
+  const obj = countOk(right.clearObjective);
+  const cnt = countOk(right.teamCounting);
+  const sch = countOk(right.scoringCharacters);
+  const imp = countOk(right.strategyImpact);
+  const das = countOk(right.daStrength);
+  const hid = countOk(right.hiddenThings);
+  const gs = countOk(right.groupSingleCalls);
+  const sync = countOk(right.syncBookies);
+  const nw = countOk(right.netWorth);
+  const sep = countOk(right.fourSeparations);
+  hits += ab.hits + cm.hits + cda.hits + sca.hits + obj.hits + cnt.hits + sch.hits
+    + imp.hits + das.hits + hid.hits + gs.hits + sync.hits + nw.hits + sep.hits;
+  possible += ab.possible + cm.possible + cda.possible + sca.possible + obj.possible + cnt.possible + sch.possible
+    + imp.possible + das.possible + hid.possible + gs.possible + sync.possible + nw.possible + sep.possible;
+
   return {
     approach,
     label: approach === 'up' ? 'Register · goals ↑' : 'Register · goals ↓',
     note: approach === 'up'
-      ? `BTTS / goals abundance — Scoring ${scoring.points}/4 + right-strategy hits.`
-      : `Unders / suppression — Scoring ${scoring.points}/4 + scarcity / limiting ↓.`,
+      ? `Abundance — Scoring ${scoring.points}/4 · T1/T2 ${cnt.hits}/${cnt.possible} · Obj ${obj.hits}/${obj.possible} · Net ${nw.hits}/${nw.possible} · Sep ${sep.hits}/${sep.possible}.`
+      : `Scarcity — Scoring ${scoring.points}/4 · T1/T2 ${cnt.hits}/${cnt.possible} · Scarcity ${sca.hits}/${sca.possible} · Net ${nw.hits}/${nw.possible} · Sep ${sep.hits}/${sep.possible}.`,
     hits,
     possible,
     scoring,
@@ -1380,6 +2376,10 @@ function emptyRight(): RightStrategyBoard {
   return {
     enhanced: [], concoction: [], trigger: [], allowing: [],
     hunger: [], scarcity: [], limiting: [], colourVerification: [],
+    abundanceAgent: [], characterMixFactors: [], concoctionDa: [],
+    scarcityAgent: [], clearObjective: [], strategyImpact: [], daStrength: [],
+    teamCounting: [], scoringCharacters: [], pegImportance: [],
+    hiddenThings: [], groupSingleCalls: [], syncBookies: [], netWorth: [], fourSeparations: [],
   };
 }
 
@@ -1408,10 +2408,13 @@ export function measureFixture(input: MeasureFixtureInput): FixtureMeasurement {
     : null;
 
   const wantDetail = input.detail !== false;
+  // Left may be empty on list (detail:false) — concoction DA still uses snapshot proxies.
   const left = input.stats && eligible && wantDetail
     ? buildLeft(input.stats, home, away, input.competition ?? 'League', input.worldBundles)
     : emptyLeft();
-  const right = eligible ? buildRight(home, away, approach, letter) : emptyRight();
+  const right = eligible
+    ? buildRight(home, away, approach, letter, wantDetail ? left : null, input.odds)
+    : emptyRight();
   const scoringPoints = eligible ? buildScoringPoints(home, away, approach) : emptyScoring();
   const register = eligible
     ? buildRegister(right, approach, scoringPoints)

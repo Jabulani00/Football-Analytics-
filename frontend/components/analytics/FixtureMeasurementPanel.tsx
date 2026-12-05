@@ -557,8 +557,23 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                               <FlagList title="DA optimisation · Opposites" flags={m.left.opposites} />
                               <PracticalMap examples={m.left.practical} />
                               <Text style={styles.sideTitle}>Right · Strategy → register the Score</Text>
+                              <FlagList title="Clear objective" flags={m.right.clearObjective} limit={10} />
                               <FlagList title="Strategy enhanced" flags={m.right.enhanced} />
                               <FlagList title="Concoction · direction & no direction" flags={m.right.concoction} />
+                              <FlagList title="Concoctions · DA types · FT / 1H / 2H · top tier 60–100%" flags={m.right.concoctionDa} limit={10} />
+                              <FlagList title="Factors for abundance · [abundance agent]" flags={m.right.abundanceAgent} limit={10} />
+                              <FlagList title="Scarcity agent · Peg high" flags={m.right.scarcityAgent} limit={10} />
+                              <FlagList title="Character mix" flags={m.right.characterMixFactors} limit={10} />
+                              <FlagList title="T1 / T2 / Concoction counting" flags={m.right.teamCounting} />
+                              <FlagList title="Group strategy · single calls" flags={m.right.groupSingleCalls} />
+                              <FlagList title="Sc/m · Sc% · Sc* · Sc/F as characters · Top / Middle" flags={m.right.scoringCharacters} />
+                              <FlagList title="DA strength · PPG · CS · high vs low AVG · PD" flags={m.right.daStrength} limit={10} />
+                              <FlagList title="BTTS strategy impact · good or bad" flags={m.right.strategyImpact} />
+                              <FlagList title="Hidden things · big odds" flags={m.right.hiddenThings} />
+                              <FlagList title="Sync bookies · balances" flags={m.right.syncBookies} />
+                              <FlagList title="Net worth · assets & liabilities" flags={m.right.netWorth} />
+                              <FlagList title="1H/2H · 4 separation methods" flags={m.right.fourSeparations} />
+                              <FlagList title="Peg importance formula · Roman I–VII" flags={m.right.pegImportance} limit={8} />
                               <FlagList title="trigger" flags={m.right.trigger} />
                               <FlagList title="allowing" flags={m.right.allowing} />
                               <FlagList title="Hunger" flags={m.right.hunger} />
@@ -660,8 +675,23 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                       {detailTab === 'strategy' && m.eligible ? (
                         <View style={styles.tabBody}>
                           <Text style={styles.sideTitle}>Right · Strategy → register the Score</Text>
+                          <FlagList title="Clear objective" flags={m.right.clearObjective} limit={10} />
                           <FlagList title="Strategy enhanced" flags={m.right.enhanced} />
                           <FlagList title="Concoction · direction & no direction" flags={m.right.concoction} />
+                          <FlagList title="Concoctions · DA types · FT / 1H / 2H · top tier 60–100%" flags={m.right.concoctionDa} limit={10} />
+                          <FlagList title="Factors for abundance · [abundance agent]" flags={m.right.abundanceAgent} limit={10} />
+                          <FlagList title="Scarcity agent · Peg high" flags={m.right.scarcityAgent} limit={10} />
+                          <FlagList title="Character mix" flags={m.right.characterMixFactors} limit={10} />
+                          <FlagList title="T1 / T2 / Concoction counting" flags={m.right.teamCounting} />
+                          <FlagList title="Group strategy · single calls" flags={m.right.groupSingleCalls} />
+                          <FlagList title="Sc/m · Sc% · Sc* · Sc/F as characters · Top / Middle" flags={m.right.scoringCharacters} />
+                          <FlagList title="DA strength · PPG · CS · high vs low AVG · PD" flags={m.right.daStrength} limit={10} />
+                          <FlagList title="BTTS strategy impact · good or bad" flags={m.right.strategyImpact} />
+                          <FlagList title="Hidden things · big odds" flags={m.right.hiddenThings} />
+                          <FlagList title="Sync bookies · balances" flags={m.right.syncBookies} />
+                          <FlagList title="Net worth · assets & liabilities" flags={m.right.netWorth} />
+                          <FlagList title="1H/2H · 4 separation methods" flags={m.right.fourSeparations} />
+                          <FlagList title="Peg importance formula · Roman I–VII" flags={m.right.pegImportance} limit={8} />
                           <FlagList title="trigger" flags={m.right.trigger} />
                           <FlagList title="allowing" flags={m.right.allowing} />
                           <FlagList title="Hunger" flags={m.right.hunger} />

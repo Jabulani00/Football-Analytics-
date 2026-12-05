@@ -30,12 +30,19 @@ const LEFT_TOOLS = [
 ] as const;
 
 const RIGHT_STRATEGY = [
-  'Strategy enhanced',
-  'Concoction · direction & no direction',
-  'trigger · allowing',
-  'Hunger · Scarcity',
-  'limiting stats · up & down',
-  'Colour verification',
+  'Clear objective · Over/Under 2.5 · league 55%+ or top tier',
+  'Strategy enhanced · 0-0 HT ≤20% / 1H high AVG',
+  'Concoction · abundance / scarcity · DA types FT/1H/2H',
+  'Factors for abundance · scarcity agent · character mix',
+  'T1 (Home) · T2 (Away) · concoction counting · 1 pt each',
+  'Group strategy call · single calls Home/Away',
+  'Sc/m · Sc% · Sc* · Sc/F as characters · Top / Middle tier',
+  'DA strength · PPG · CS+strong suppress · high vs low AVG · PD',
+  'Hidden things · big odds · char/PPG mismatch · AVG contrast',
+  'Sync bookies · balances · Net worth assets & liabilities',
+  '1H/2H · 4 separations · difference · top tier · T/L · T/LL',
+  'Peg importance formula · Roman I–VII by strategy weight',
+  'trigger · allowing · Hunger · Scarcity · limiting · Colour',
   '→ register the Score · goals ↑ / goals ↓',
 ] as const;
 
