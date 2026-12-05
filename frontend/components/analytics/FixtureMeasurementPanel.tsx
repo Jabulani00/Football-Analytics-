@@ -12,13 +12,19 @@ import type { Fixture } from '@/services/oddAlerts';
 import type { LeagueBundle } from '@/utils/strategyBuilder';
 import {
   BTTS_PROB_FLOOR,
+  LESS_FACTOR_POINTS,
   MEASUREMENT_MARKETS,
+  MORE_FACTOR_POINTS,
   PEG_GROUPS,
   measureFixture,
+  resolveFactorWeights,
   resolveWeights,
   sortMeasurements,
+  systemFactorWeights,
   systemWeights,
   verdictTone,
+  type FactorPointId,
+  type FactorWeights,
   type FixtureMeasurement,
   type GoalsApproach,
   type MeasurementMarket,
@@ -183,6 +189,33 @@ function ScoringBoard({ m }: { m: FixtureMeasurement }) {
   );
 }
 
+/** Present factors on this fixture with earned allocatable points. */
+function FactorPointsBoard({ m }: { m: FixtureMeasurement }) {
+  const fp = m.factorPoints;
+  const present = fp.items.filter((i) => i.ok);
+  return (
+    <View style={styles.block}>
+      <View style={styles.blockHead}>
+        <Text style={styles.blockTitle}>Factor points · present on this fixture</Text>
+        <Text style={styles.blockCount}>{fp.earned}/{fp.max}</Text>
+      </View>
+      <Text style={styles.flagDetail}>
+        Less {fp.lessEarned}/{fp.lessMax} · More {fp.moreEarned}/{fp.moreMax} · {fp.present.length} factors available
+      </Text>
+      {present.length === 0 ? (
+        <Text style={styles.flagDetail}>No weighted factors hit yet.</Text>
+      ) : (
+        present.map((it) => (
+          <Text key={it.id} style={[styles.flagLine, { color: theme.accentGreen }]}>
+            ✓ {it.callSide === 'more' ? 'MORE' : 'LESS'} · {it.label} · +{it.earned}
+            <Text style={styles.flagDetail}> — {it.detail}</Text>
+          </Text>
+        ))
+      )}
+    </View>
+  );
+}
+
 function KeyReads({ m }: { m: FixtureMeasurement }) {
   return (
     <View style={styles.keyReads}>
@@ -215,6 +248,8 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
   const [approach, setApproach] = useState<GoalsApproach>('up');
   const [pointMode, setPointMode] = useState<PointMode>('system');
   const [manual, setManual] = useState<PegWeights>(() => systemWeights());
+  const [factorPointMode, setFactorPointMode] = useState<PointMode>('system');
+  const [manualFactors, setManualFactors] = useState<FactorWeights>(() => systemFactorWeights());
   const [sort, setSort] = useState<MeasureSort>('probability');
   const [league, setLeague] = useState(ALL);
   const [eligibleOnly, setEligibleOnly] = useState(true);
@@ -224,6 +259,10 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
   const [page, setPage] = useState(1);
 
   const weights = useMemo(() => resolveWeights(pointMode, manual), [pointMode, manual]);
+  const factorWeights = useMemo(
+    () => resolveFactorWeights(factorPointMode, manualFactors),
+    [factorPointMode, manualFactors],
+  );
 
   const bundleByComp = useMemo(() => {
     const map = new Map<string, LeagueBundle>();
@@ -249,6 +288,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
         fixtures: null,
         market,
         weights,
+        factorWeights,
         approach,
         detail: false,
       });
@@ -263,7 +303,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
       });
     }
     return sortMeasurements(out, sort);
-  }, [fixtures, bundleByComp, market, weights, sort, approach]);
+  }, [fixtures, bundleByComp, market, weights, factorWeights, sort, approach]);
 
   const openDetail = useMemo(() => {
     if (!openKey) return null;
@@ -284,11 +324,12 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
       fixtures: null,
       market,
       weights,
+      factorWeights,
       approach,
       detail: true,
       worldBundles,
     });
-  }, [openKey, rows, bundleByComp, bundles, market, weights, approach]);
+  }, [openKey, rows, bundleByComp, bundles, market, weights, factorWeights, approach]);
 
   const leagueOptions = useMemo(() => {
     const names = [...new Set(rows.map((r) => r.competition))].sort();
@@ -326,9 +367,20 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
     setPointMode('manual');
   };
 
+  const setFactorWeight = (id: FactorPointId, raw: string) => {
+    const n = Number(raw);
+    setManualFactors((cur) => ({ ...cur, [id]: Number.isFinite(n) ? n : 0 }));
+    setFactorPointMode('manual');
+  };
+
   const resetSystem = () => {
     setManual(systemWeights());
     setPointMode('system');
+  };
+
+  const resetFactorSystem = () => {
+    setManualFactors(systemFactorWeights());
+    setFactorPointMode('system');
   };
 
   const marketMeta = MEASUREMENT_MARKETS.find((m) => m.value === market);
@@ -405,7 +457,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
           style={[styles.modeBtn, showWeights && styles.modeBtnOn]}
         >
           <Text style={[styles.modeBtnText, showWeights && styles.modeBtnTextOn]}>
-            {showWeights ? 'Hide Peg points' : 'Peg points'}
+            {showWeights ? 'Hide points' : 'Peg + Factor points'}
           </Text>
         </Pressable>
       </View>
@@ -414,7 +466,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
         <View style={styles.weightsCard}>
           <View style={styles.weightsHead}>
             <Text style={styles.weightsTitle}>
-              Peg · {pointMode === 'system' ? 'system (Roman I = 7 … VII = 1)' : 'manual points'}
+              Peg grades · {pointMode === 'system' ? 'system (Roman I = 7 … VII = 1)' : 'manual points'}
             </Text>
             <View style={styles.modeRow}>
               {([['system', 'System'], ['manual', 'Manual']] as const).map(([v, label]) => {
@@ -447,6 +499,67 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                   value={String(weights[g.id])}
                   onChangeText={(t) => setWeight(g.id, t)}
                   style={[styles.weightInput, pointMode === 'system' && styles.weightInputLocked]}
+                />
+              </View>
+            ))}
+          </View>
+
+          <View style={[styles.weightsHead, { marginTop: spacing.md }]}>
+            <Text style={styles.weightsTitle}>
+              Factor points · {factorPointMode === 'system' ? 'system (less 8…1 · more 7…1 + concoctions)' : 'manual points'}
+            </Text>
+            <View style={styles.modeRow}>
+              {([['system', 'System'], ['manual', 'Manual']] as const).map(([v, label]) => {
+                const on = factorPointMode === v;
+                return (
+                  <Pressable key={`f-${v}`} onPress={() => setFactorPointMode(v)} style={[styles.miniBtn, on && styles.modeBtnOn]}>
+                    <Text style={[styles.modeBtnText, on && styles.modeBtnTextOn]}>{label}</Text>
+                  </Pressable>
+                );
+              })}
+              {factorPointMode === 'manual' ? (
+                <Pressable onPress={resetFactorSystem} style={styles.miniBtn}>
+                  <Text style={styles.resetBtnText}>Reset factors</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+          <Text style={styles.weightNote}>LESS goals</Text>
+          <View style={styles.weightGrid}>
+            {LESS_FACTOR_POINTS.map((f) => (
+              <View key={f.id} style={styles.weightRow}>
+                <Text style={styles.weightRank}>L{f.rank}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.weightLabel}>{f.short}</Text>
+                  <Text style={styles.weightNote} numberOfLines={1}>{f.label}</Text>
+                </View>
+                <TextInput
+                  accessibilityLabel={`${f.label} points`}
+                  editable={factorPointMode === 'manual'}
+                  keyboardType="decimal-pad"
+                  value={String(factorWeights[f.id])}
+                  onChangeText={(t) => setFactorWeight(f.id, t)}
+                  style={[styles.weightInput, factorPointMode === 'system' && styles.weightInputLocked]}
+                />
+              </View>
+            ))}
+          </View>
+          <Text style={styles.weightNote}>MORE goals · abundance</Text>
+          <View style={styles.weightGrid}>
+            {MORE_FACTOR_POINTS.map((f) => (
+              <View key={f.id} style={styles.weightRow}>
+                <Text style={styles.weightRank}>M{f.rank}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.weightLabel}>{f.short}</Text>
+                  <Text style={styles.weightNote} numberOfLines={1}>{f.label}</Text>
+                </View>
+                <TextInput
+                  accessibilityLabel={`${f.label} points`}
+                  editable={factorPointMode === 'manual'}
+                  keyboardType="decimal-pad"
+                  value={String(factorWeights[f.id])}
+                  onChangeText={(t) => setFactorWeight(f.id, t)}
+                  style={[styles.weightInput, factorPointMode === 'system' && styles.weightInputLocked]}
                 />
               </View>
             ))}
@@ -504,8 +617,10 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                       <Text style={[styles.headline, { color: tone }]} numberOfLines={1}>{v.headline}</Text>
                     </View>
                     <View style={styles.scoreBox}>
-                      <Text style={[styles.scoreValue, { color: tone }]}>{m.total}/{m.max}</Text>
-                      <Text style={styles.scorePct}>Peg {m.strengthPct}%</Text>
+                      <Text style={[styles.scoreValue, { color: tone }]}>{m.combinedTotal}/{m.combinedMax}</Text>
+                      <Text style={styles.scorePct}>
+                        Combined {m.strengthPct}% · Peg {m.total}/{m.max} · Factors {m.factorPoints.present.length}
+                      </Text>
                     </View>
                   </View>
 
@@ -561,13 +676,14 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                               <View style={styles.registerBox}>
                                 <Text style={styles.registerTitle}>{m.holistic.prediction}</Text>
                                 <Text style={styles.registerScore}>
-                                  Holistic {m.holistic.score}
-                                  {' · '}More {m.holistic.moreGoalsHits}/{m.holistic.moreGoalsPossible}
-                                  {' · '}Less {m.holistic.lessGoalsHits}/{m.holistic.lessGoalsPossible}
+                                  Combined {m.holistic.combinedTotal}/{m.holistic.combinedMax}
+                                  {' · '}Holistic {m.holistic.score}
                                   {' · '}Grades {m.holistic.gradeEarned}/{m.holistic.gradeMax}
+                                  {' · '}Factors {m.holistic.factorEarned}/{m.holistic.factorMax}
                                 </Text>
                                 <Text style={styles.registerNote}>{m.holistic.detail}</Text>
                               </View>
+                              <FactorPointsBoard m={m} />
                               <FlagList title="Clear objective" flags={m.right.clearObjective} limit={10} />
                               <FlagList title="Strategy enhanced" flags={m.right.enhanced} />
                               <FlagList title="FACTORS FOR LESS GOALS (8)" flags={m.right.lessGoalsFactors} limit={10} />
@@ -697,13 +813,14 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                           <View style={styles.registerBox}>
                             <Text style={styles.registerTitle}>{m.holistic.prediction}</Text>
                             <Text style={styles.registerScore}>
-                              Holistic {m.holistic.score}
-                              {' · '}More {m.holistic.moreGoalsHits}/{m.holistic.moreGoalsPossible}
-                              {' · '}Less {m.holistic.lessGoalsHits}/{m.holistic.lessGoalsPossible}
+                              Combined {m.holistic.combinedTotal}/{m.holistic.combinedMax}
+                              {' · '}Holistic {m.holistic.score}
                               {' · '}Grades {m.holistic.gradeEarned}/{m.holistic.gradeMax}
+                              {' · '}Factors {m.holistic.factorEarned}/{m.holistic.factorMax}
                             </Text>
                             <Text style={styles.registerNote}>{m.holistic.detail}</Text>
                           </View>
+                          <FactorPointsBoard m={m} />
                           <FlagList title="Clear objective" flags={m.right.clearObjective} limit={10} />
                           <FlagList title="Strategy enhanced" flags={m.right.enhanced} />
                           <FlagList title="FACTORS FOR LESS GOALS (8)" flags={m.right.lessGoalsFactors} limit={10} />

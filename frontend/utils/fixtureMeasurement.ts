@@ -166,6 +166,136 @@ export function maxPoints(weights: PegWeights): number {
   return PEG_GROUPS.reduce((s, g) => s + (weights[g.id] ?? 0), 0);
 }
 
+/** Factor call side — more goals vs less goals (FACTORS txt). */
+export type FactorCallSide = 'more' | 'less';
+
+/* ----------------------------------------------------------------- factor points (allocatable like Peg grades) */
+
+/** Allocatable factor ids — LESS goals (8) + MORE / abundance (7 mix + 2 concoctions). */
+export type FactorPointId =
+  | 'lg_stronger'
+  | 'lg_cs_opp'
+  | 'lg_conc_down_sc_med'
+  | 'lg_limiting'
+  | 'lg_fts_sc_down'
+  | 'lg_conc_vs_sc_down'
+  | 'lg_char_favour'
+  | 'lg_league_avg_down'
+  | 'cm_conc_up'
+  | 'cm_sc_up'
+  | 'cm_power_force'
+  | 'cm_char_favour'
+  | 'cm_sc_vs_conc_up'
+  | 'cm_enabling'
+  | 'cm_avg_down_league'
+  | 'mgc_sc_up_conc'
+  | 'mgc_conc_conc';
+
+export type FactorPointDef = {
+  id: FactorPointId;
+  callSide: FactorCallSide;
+  rank: number;
+  label: string;
+  short: string;
+};
+
+/** LESS goals factors — system pts 8 … 1 (same idea as Strong I–VII payroll). */
+export const LESS_FACTOR_POINTS: FactorPointDef[] = [
+  { id: 'lg_stronger', callSide: 'less', rank: 1, short: 'Stronger opp', label: '1 · Stronger enough opponent' },
+  { id: 'lg_cs_opp', callSide: 'less', rank: 2, short: 'CS opp', label: '2 · CS opponent' },
+  { id: 'lg_conc_down_sc_med', callSide: 'less', rank: 3, short: 'Conc↓ / Sc(M)', label: '3 · Conc↓ / Sc (M) · few-goal wins' },
+  { id: 'lg_limiting', callSide: 'less', rank: 4, short: 'Limiting', label: '4 · Limiting stats' },
+  { id: 'lg_fts_sc_down', callSide: 'less', rank: 5, short: 'FTS / Sc↓', label: '5 · FTS / Sc↓' },
+  { id: 'lg_conc_vs_sc_down', callSide: 'less', rank: 6, short: 'Conc↓ vs Sc↓', label: '6 · Conc↓ vs Sc↓ concoction' },
+  { id: 'lg_char_favour', callSide: 'less', rank: 7, short: 'Char favour', label: '7 · Character vs character favour' },
+  { id: 'lg_league_avg_down', callSide: 'less', rank: 8, short: 'League avg↓', label: '8 · League average down' },
+];
+
+/** MORE goals / abundance — character mix 7 + concoctions 2. */
+export const MORE_FACTOR_POINTS: FactorPointDef[] = [
+  { id: 'cm_conc_up', callSide: 'more', rank: 1, short: 'Conc↑', label: '1 · Conc↑ [least CS]' },
+  { id: 'cm_sc_up', callSide: 'more', rank: 2, short: 'Sc↑', label: '2 · Sc↑ teams' },
+  { id: 'cm_power_force', callSide: 'more', rank: 3, short: 'Power force', label: '3 · Power forces character' },
+  { id: 'cm_char_favour', callSide: 'more', rank: 4, short: 'Char favour', label: '4 · Character vs Character favour' },
+  { id: 'cm_sc_vs_conc_up', callSide: 'more', rank: 5, short: 'Sc↑ vs Conc↑', label: '5 · Sc↑ vs Conc↑' },
+  { id: 'cm_enabling', callSide: 'more', rank: 6, short: 'Enabling', label: '6 · Enabling stats' },
+  { id: 'cm_avg_down_league', callSide: 'more', rank: 7, short: 'Avg↓ league', label: '7 · Avg down vs league' },
+  { id: 'mgc_sc_up_conc', callSide: 'more', rank: 8, short: 'Sc↑+Conc', label: 'Concoction · Sc↑ and Conc' },
+  { id: 'mgc_conc_conc', callSide: 'more', rank: 9, short: 'Conc+Conc', label: 'Concoction · Conc and Conc' },
+];
+
+export const ALL_FACTOR_POINTS: FactorPointDef[] = [...LESS_FACTOR_POINTS, ...MORE_FACTOR_POINTS];
+
+/** System factor weights — higher rank = more points (like Peg I=7 … VII=1). */
+export const SYSTEM_FACTOR_WEIGHTS: Record<FactorPointId, number> = {
+  lg_stronger: 8,
+  lg_cs_opp: 7,
+  lg_conc_down_sc_med: 6,
+  lg_limiting: 5,
+  lg_fts_sc_down: 4,
+  lg_conc_vs_sc_down: 3,
+  lg_char_favour: 2,
+  lg_league_avg_down: 1,
+  cm_conc_up: 7,
+  cm_sc_up: 6,
+  cm_power_force: 5,
+  cm_char_favour: 4,
+  cm_sc_vs_conc_up: 3,
+  cm_enabling: 2,
+  cm_avg_down_league: 1,
+  mgc_sc_up_conc: 3,
+  mgc_conc_conc: 2,
+};
+
+export type FactorWeights = Record<FactorPointId, number>;
+
+export function systemFactorWeights(): FactorWeights {
+  return { ...SYSTEM_FACTOR_WEIGHTS };
+}
+
+export function resolveFactorWeights(
+  mode: PointMode,
+  manual: FactorWeights | null | undefined,
+): FactorWeights {
+  if (mode === 'manual' && manual) {
+    const out = systemFactorWeights();
+    for (const f of ALL_FACTOR_POINTS) {
+      out[f.id] = clampWeight(manual[f.id] ?? SYSTEM_FACTOR_WEIGHTS[f.id]);
+    }
+    return out;
+  }
+  return systemFactorWeights();
+}
+
+export function maxFactorPoints(weights: FactorWeights, side?: FactorCallSide): number {
+  const defs = side == null
+    ? ALL_FACTOR_POINTS
+    : ALL_FACTOR_POINTS.filter((f) => f.callSide === side);
+  return defs.reduce((s, f) => s + (weights[f.id] ?? 0), 0);
+}
+
+export type FactorPointHit = {
+  id: FactorPointId;
+  label: string;
+  callSide: FactorCallSide;
+  weight: number;
+  ok: boolean;
+  earned: number;
+  detail: string;
+};
+
+export type FactorPointsScore = {
+  items: FactorPointHit[];
+  /** Factors present (ok) on this fixture — for the feature list. */
+  present: FactorPointId[];
+  lessEarned: number;
+  lessMax: number;
+  moreEarned: number;
+  moreMax: number;
+  earned: number;
+  max: number;
+};
+
 /* ----------------------------------------------------------------- snapshots */
 
 export type StatRead = {
@@ -283,9 +413,6 @@ export type LeftToolsBoard = {
   } | null;
 };
 
-/** Factor call side — more goals vs less goals (FACTORS txt). */
-export type FactorCallSide = 'more' | 'less';
-
 export type FactorLedgerEntry = ToolFlag & {
   callSide: FactorCallSide;
   family: string;
@@ -348,8 +475,14 @@ export type HolisticSkeleton = {
   lessGoalsPossible: number;
   moreGoalsHits: number;
   moreGoalsPossible: number;
+  /** Factor points earned (weighted) on the approach side. */
+  factorEarned: number;
+  factorMax: number;
   gradeEarned: number;
   gradeMax: number;
+  /** Grades + approach-side factor points. */
+  combinedTotal: number;
+  combinedMax: number;
   /** Which factor family leads. */
   lean: FactorCallSide | 'level';
   leanMargin: number;
@@ -468,6 +601,11 @@ export type FixtureMeasurement = {
   verdict: FixtureVerdict;
   /** Grades + more/less factors combined into one skeleton prediction. */
   holistic: HolisticSkeleton;
+  /** Allocatable factor points · present factors on this fixture. */
+  factorPoints: FactorPointsScore;
+  /** grade total + approach-side factor points (for sort / headline). */
+  combinedTotal: number;
+  combinedMax: number;
 };
 
 export function verdictTierOf(strengthPct: number, eligible: boolean): VerdictTier {
@@ -607,6 +745,8 @@ export type MeasureFixtureInput = {
   fixtures?: RawFixture[] | null;
   market?: MeasurementMarket;
   weights?: PegWeights;
+  /** Allocatable less/more factor weights (system or manual). */
+  factorWeights?: FactorWeights;
   /** Override registered approach; default goals ↑ for FT BTTS. */
   approach?: GoalsApproach;
   /**
@@ -2361,31 +2501,91 @@ function buildRegister(
   };
 }
 
-/** Combine Strong I–VII grades with more/less factor hits into one skeleton prediction. */
+/** Score allocatable factor points when a factor is present on the fixture. */
+export function scoreFactorPoints(
+  right: RightStrategyBoard,
+  weights: FactorWeights,
+): FactorPointsScore {
+  const byId = new Map<string, ToolFlag>();
+  for (const f of [
+    ...right.lessGoalsFactors,
+    ...right.characterMixFactors,
+    ...right.moreGoalsConcoctions,
+  ]) {
+    byId.set(f.id, f);
+  }
+  const items: FactorPointHit[] = ALL_FACTOR_POINTS.map((def) => {
+    const flag = byId.get(def.id);
+    const weight = weights[def.id] ?? 0;
+    const ok = flag?.ok === true;
+    return {
+      id: def.id,
+      label: def.label,
+      callSide: def.callSide,
+      weight,
+      ok,
+      earned: ok ? weight : 0,
+      detail: flag?.detail ?? '—',
+    };
+  });
+  const present = items.filter((i) => i.ok).map((i) => i.id);
+  const lessItems = items.filter((i) => i.callSide === 'less');
+  const moreItems = items.filter((i) => i.callSide === 'more');
+  const lessEarned = round1(lessItems.reduce((s, i) => s + i.earned, 0));
+  const moreEarned = round1(moreItems.reduce((s, i) => s + i.earned, 0));
+  const lessMax = round1(lessItems.reduce((s, i) => s + i.weight, 0));
+  const moreMax = round1(moreItems.reduce((s, i) => s + i.weight, 0));
+  return {
+    items,
+    present,
+    lessEarned,
+    lessMax,
+    moreEarned,
+    moreMax,
+    earned: round1(lessEarned + moreEarned),
+    max: round1(lessMax + moreMax),
+  };
+}
+
+function emptyFactorPoints(): FactorPointsScore {
+  return {
+    items: [],
+    present: [],
+    lessEarned: 0, lessMax: 0,
+    moreEarned: 0, moreMax: 0,
+    earned: 0, max: 0,
+  };
+}
+
+/** Combine Strong I–VII grades with weighted more/less factor points. */
 export function buildHolisticSkeleton(
   right: RightStrategyBoard,
   groups: GroupScore[],
   gradeMax: number,
   approach: GoalsApproach,
+  factorPoints: FactorPointsScore,
 ): HolisticSkeleton {
-  const lessBag = [
+  const lessFb = [
     ...right.lessGoalsFactors,
     ...right.scarcityAgent,
   ];
-  const moreBag = [
+  const moreFb = [
     ...right.characterMixFactors,
     ...right.moreGoalsConcoctions,
     ...right.concoctionDa,
   ];
-  const less = countOk(lessBag);
-  const more = countOk(moreBag);
+  const less = countOk(lessFb);
+  const more = countOk(moreFb);
   const gradeEarned = round1(groups.reduce((s, g) => s + g.earned, 0));
   const leanMargin = more.hits - less.hits;
   const lean: FactorCallSide | 'level' =
     leanMargin > 0 ? 'more' : leanMargin < 0 ? 'less' : 'level';
+  const factorEarned = approach === 'up' ? factorPoints.moreEarned : factorPoints.lessEarned;
+  const factorMax = approach === 'up' ? factorPoints.moreMax : factorPoints.lessMax;
+  const combinedTotal = round1(gradeEarned + factorEarned);
+  const combinedMax = round1(gradeMax + factorMax);
   const gradePct = gradeMax > 0 ? (100 * gradeEarned) / gradeMax : 0;
-  const support = approach === 'up' ? more : less;
-  const factorPct = support.possible > 0 ? (100 * support.hits) / support.possible : 0;
+  const factorPct = factorMax > 0 ? (100 * factorEarned) / factorMax : 0;
   const agree =
     (approach === 'up' && lean === 'more') || (approach === 'down' && lean === 'less');
   const clash = (approach === 'up' && lean === 'less') || (approach === 'down' && lean === 'more');
@@ -2397,18 +2597,23 @@ export function buildHolisticSkeleton(
     : lean === 'less'
       ? 'Holistic · less goals lean (less-goal factors lead)'
       : 'Holistic · level · more and less factors balanced';
+  const presentN = factorPoints.present.length;
   return {
     lessGoalsHits: less.hits,
     lessGoalsPossible: less.possible,
     moreGoalsHits: more.hits,
     moreGoalsPossible: more.possible,
+    factorEarned,
+    factorMax,
     gradeEarned,
     gradeMax,
+    combinedTotal,
+    combinedMax,
     lean,
     leanMargin,
     score,
     prediction,
-    detail: `Grades ${gradeEarned}/${gradeMax} · More ${more.hits}/${more.possible} · Less ${less.hits}/${less.possible} · approach ${approach === 'up' ? 'goals ↑' : 'goals ↓'}${agree ? ' · agree' : clash ? ' · clash' : ''}`,
+    detail: `Combined ${combinedTotal}/${combinedMax} · Grades ${gradeEarned}/${gradeMax} · Factors ${factorEarned}/${factorMax} (${presentN} present) · More pts ${factorPoints.moreEarned}/${factorPoints.moreMax} · Less pts ${factorPoints.lessEarned}/${factorPoints.lessMax}${agree ? ' · agree' : clash ? ' · clash' : ''}`,
   };
 }
 
@@ -2416,7 +2621,9 @@ function emptyHolistic(): HolisticSkeleton {
   return {
     lessGoalsHits: 0, lessGoalsPossible: 0,
     moreGoalsHits: 0, moreGoalsPossible: 0,
+    factorEarned: 0, factorMax: 0,
     gradeEarned: 0, gradeMax: 0,
+    combinedTotal: 0, combinedMax: 0,
     lean: 'level', leanMargin: 0, score: 0,
     prediction: 'gated',
     detail: 'gated out',
@@ -2596,6 +2803,7 @@ export function measureFixture(input: MeasureFixtureInput): FixtureMeasurement {
   const market: MeasurementMarket = input.market ?? 'ft_btts';
   const preferred = MEASUREMENT_MARKETS.find((m) => m.value === market)?.preferred ?? 'BTTS Yes';
   const weights = input.weights ?? systemWeights();
+  const factorWeights = input.factorWeights ?? systemFactorWeights();
   const approach: GoalsApproach = input.approach ?? 'up';
 
   const home = input.stats
@@ -2665,10 +2873,15 @@ export function measureFixture(input: MeasureFixtureInput): FixtureMeasurement {
 
   const total = round1(groups.reduce((s, g) => s + g.earned, 0));
   const max = maxPoints(weights);
-  const strengthPct = max > 0 ? Math.round((total / max) * 100) : 0;
+  const factorPoints = eligible ? scoreFactorPoints(right, factorWeights) : emptyFactorPoints();
   const holistic = eligible
-    ? buildHolisticSkeleton(right, groups, max, approach)
+    ? buildHolisticSkeleton(right, groups, max, approach, factorPoints)
     : emptyHolistic();
+  const combinedTotal = holistic.combinedTotal;
+  const combinedMax = holistic.combinedMax;
+  const strengthPct = combinedMax > 0
+    ? Math.round((100 * combinedTotal) / combinedMax)
+    : (max > 0 ? Math.round((total / max) * 100) : 0);
 
   const topMarkets = [preferred];
   if ((home.overallBtts ?? 0) >= 55 && (away.overallBtts ?? 0) >= 55) topMarkets.push('Over 2.5');
@@ -2696,7 +2909,11 @@ export function measureFixture(input: MeasureFixtureInput): FixtureMeasurement {
     awayGate,
   });
   if (eligible && holistic.prediction !== 'gated') {
-    verdict.why = [holistic.prediction, ...verdict.why].slice(0, 4);
+    verdict.why = [
+      holistic.prediction,
+      `Factors · ${factorPoints.present.length} present · ${holistic.factorEarned}/${holistic.factorMax} pts`,
+      ...verdict.why,
+    ].slice(0, 4);
   }
 
   return {
@@ -2722,6 +2939,9 @@ export function measureFixture(input: MeasureFixtureInput): FixtureMeasurement {
     topMarkets: [...new Set(topMarkets)].slice(0, 3),
     verdict,
     holistic,
+    factorPoints,
+    combinedTotal,
+    combinedMax,
   };
 }
 
@@ -2744,6 +2964,7 @@ export function sortMeasurements<T>(
   const copy = [...rows];
   if (sort === 'probability') {
     copy.sort((a, b) =>
+      b.measurement.combinedTotal - a.measurement.combinedTotal ||
       b.measurement.total - a.measurement.total ||
       b.measurement.strengthPct - a.measurement.strengthPct ||
       a.kickoffUnix - b.kickoffUnix,

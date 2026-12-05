@@ -34,7 +34,8 @@ const RIGHT_STRATEGY = [
   'Factors for LESS goals (8) · Factors for MORE goals (character mix)',
   'More-goals concoctions · Sc↑+Conc · Conc+Conc · DA-type FT/1H/2H',
   'Scarcity agent · Peg high · factor ledger tags more/less',
-  'Holistic · Strong I–VII grades + all factors → one prediction',
+  'Factor points · allocatable like Peg · present factors earn pts',
+  'Holistic · Strong I–VII grades + factor pts → combined prediction',
   'T1 / T2 / concoction counting · group & single calls',
   'Sc/m · Sc% · Sc* · Sc/F as characters · Top / Middle tier',
   'Hidden things · sync bookies · net worth · 4 separations',
@@ -194,12 +195,17 @@ export default function SkeletonStructureBoard({ live, compact }: Props) {
             <View style={styles.liveBox}>
               <Text style={styles.section}>{live.holistic.prediction}</Text>
               <Text style={styles.line}>
-                Holistic {live.holistic.score}
-                {` · More ${live.holistic.moreGoalsHits}/${live.holistic.moreGoalsPossible}`}
-                {` · Less ${live.holistic.lessGoalsHits}/${live.holistic.lessGoalsPossible}`}
+                Combined {live.holistic.combinedTotal}/{live.holistic.combinedMax}
+                {` · Holistic ${live.holistic.score}`}
                 {` · Grades ${live.holistic.gradeEarned}/${live.holistic.gradeMax}`}
+                {` · Factors ${live.holistic.factorEarned}/${live.holistic.factorMax}`}
               </Text>
               <Text style={styles.muted}>{live.holistic.detail}</Text>
+              {live.factorPoints.present.length > 0 ? (
+                <Text style={styles.muted}>
+                  Present · {live.factorPoints.present.length} factors · Less {live.factorPoints.lessEarned}/{live.factorPoints.lessMax} · More {live.factorPoints.moreEarned}/{live.factorPoints.moreMax}
+                </Text>
+              ) : null}
             </View>
           ) : null}
 

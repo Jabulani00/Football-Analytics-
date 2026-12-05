@@ -127,6 +127,12 @@ console.log('\nFT BTTS · full skeleton boards');
   check('holistic skeleton combines grades + factors', m.holistic.gradeMax > 0
     && (m.holistic.moreGoalsPossible + m.holistic.lessGoalsPossible) > 0
     && m.holistic.prediction.includes('Holistic'));
+  check('factor points board scores present factors', m.factorPoints.items.length === 17
+    && m.factorPoints.max > 0);
+  check('combined total = grades + approach factors', m.combinedTotal === m.holistic.combinedTotal
+    && m.combinedMax === m.holistic.combinedMax);
+  check('present factors list only ok hits', m.factorPoints.present.every((id) =>
+    m.factorPoints.items.find((i) => i.id === id)?.ok === true));
   check('Peg Strong payroll maps 1·A … 3·A', PEG_GROUPS.map((g) => g.combined).join(' ') === '1·A 1·B 2·A 2·B 1·C 2·C 3·A');
   check('Peg II and IV are DA (Double Agent)', PEG_GROUPS[1].da === true && PEG_GROUPS[3].da === true && PEG_GROUPS[0].da === false);
   check('Peg importance labels Strong combined', m.right.pegImportance[0].label.includes('Strong I') && m.right.pegImportance[0].label.includes('1·A'));
