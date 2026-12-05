@@ -93,6 +93,12 @@ console.log('\nFT BTTS · full skeleton boards');
   check('left conceding tree has 4 reads', m.left.concedingHome.length === 4);
   check('left DA home/away flags exist', m.left.daHomeAway.length > 0);
   check('left opposites exist', m.left.opposites.length > 0);
+  check('left PEG allocation flags exist', m.left.pegAllocation.length > 0);
+  check('left practical sectors cover Home/Away · halves · Colours · Opposites', m.left.practical.length === 5);
+  check('pegReads T/L Normal present', !!m.left.pegReads?.homeTl.normal.position);
+  check('detail:false skips heavy left board', measureFixture({
+    homeName: 'Alpha', homeId: 1, awayName: 'Bravo', awayId: 2, stats: richStats, detail: false,
+  }).left.pegAllocation.length === 0);
 
   check('right enhanced flags', m.right.enhanced.length >= 2);
   check('right concoction flags', m.right.concoction.length >= 1);

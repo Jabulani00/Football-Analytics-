@@ -30,10 +30,13 @@ import {
   type ToolFlag,
   type VerdictTier,
 } from '@/utils/fixtureMeasurement';
+import type { PegPracticalExample } from '@/utils/pegAllocation';
 import { fonts, layout, spacing, theme } from '@/styles/theme';
 
 const ALL = 'all';
 const MEASURE_FIXTURE_CAP = 60;
+/** Cap world pot for T/LL — keeps detail open from OOM. */
+const MEASURE_WORLD_CAP = 8;
 
 type Props = {
   fixtures: Fixture[];
@@ -92,6 +95,27 @@ function FlagList({ title, flags, limit = 6 }: { title: string; flags: ToolFlag[
         </Text>
       ))}
       {flags.length > limit ? <Text style={styles.more}>+{flags.length - limit} more</Text> : null}
+    </View>
+  );
+}
+
+function PracticalMap({ examples }: { examples: PegPracticalExample[] }) {
+  if (!examples.length) return null;
+  return (
+    <View style={styles.block}>
+      <Text style={styles.blockTitle}>Where they work · Home/Away · 1st H / 2nd H · Colours · Opposites</Text>
+      {examples.map((ex) => (
+        <View key={ex.id} style={styles.practicalRow}>
+          <Text style={styles.practicalSector}>{ex.sector}</Text>
+          <Text style={styles.flagLine}>
+            <Text style={styles.flagDetail}>Tools · </Text>{ex.tool}
+          </Text>
+          <Text style={styles.flagLine}>
+            <Text style={styles.flagDetail}>Strategy & scoring · </Text>{ex.strategy}
+          </Text>
+          <Text style={styles.practicalExample}>{ex.example}</Text>
+        </View>
+      ))}
     </View>
   );
 }
@@ -222,6 +246,10 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
     const row = rows.find((r) => r.key === openKey);
     if (!row) return null;
     const bundle = bundleByComp.get(row.competition);
+    const worldBundles = bundles
+      .filter((b) => b.stats)
+      .slice(0, MEASURE_WORLD_CAP)
+      .map((b) => ({ competition: b.competition, stats: b.stats! }));
     return measureFixture({
       homeName: row.homeName,
       homeId: row.source.home.id,
@@ -234,8 +262,9 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
       weights,
       approach,
       detail: true,
+      worldBundles,
     });
-  }, [openKey, rows, bundleByComp, market, weights, approach]);
+  }, [openKey, rows, bundleByComp, bundles, market, weights, approach]);
 
   const leagueOptions = useMemo(() => {
     const names = [...new Set(rows.map((r) => r.competition))].sort();
@@ -523,9 +552,15 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                           <StatGrid title="Scoring · Away" rows={m.left.scoringAway} />
                           <StatGrid title="Conceding · Conc* · Conc% · Conc/m · Conc/F" rows={m.left.concedingHome} />
                           <StatGrid title="Conceding · Away" rows={m.left.concedingAway} />
+                          <FlagList
+                            title="PEG · M1 / M2 · T/L · T/LL · Normal + DA (big→small)"
+                            flags={m.left.pegAllocation}
+                            limit={14}
+                          />
                           <FlagList title="DA optimisation · Home/Away" flags={m.left.daHomeAway} />
                           <FlagList title="DA optimisation · 1st H / 2nd H" flags={m.left.daHalves} />
                           <FlagList title="DA optimisation · Opposites" flags={m.left.opposites} />
+                          <PracticalMap examples={m.left.practical} />
                         </View>
                       ) : null}
 
@@ -710,6 +745,12 @@ const styles = StyleSheet.create({
   flagLine: { fontFamily: fonts.body, fontSize: 11, lineHeight: 15 },
   flagDetail: { color: theme.textMuted },
   more: { fontFamily: fonts.body, fontSize: 10, color: theme.textFaint },
+  practicalRow: {
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border,
+    paddingTop: 6, marginTop: 4, gap: 2,
+  },
+  practicalSector: { fontFamily: fonts.bodySemiBold, fontSize: 12, color: theme.accentBlue },
+  practicalExample: { fontFamily: fonts.body, fontSize: 11, color: theme.textMuted, lineHeight: 15 },
   statGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   statCell: {
     borderWidth: 1, borderColor: theme.border, borderRadius: 6,

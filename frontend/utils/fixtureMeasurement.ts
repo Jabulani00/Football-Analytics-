@@ -26,6 +26,16 @@ import {
   type StrategyLetter,
 } from '@/utils/statsCharacters';
 import { teamResultsFromFixtures, type TeamResult } from '@/utils/teamResults';
+import {
+  PEG_PRACTICAL_EXAMPLES,
+  callRelationFromRank,
+  m1BandLabel,
+  sliceLeagueStat,
+  teamAllocationInLeague,
+  teamAllocationWorld,
+  type PegPracticalExample,
+  type TeamAllocationRead,
+} from '@/utils/pegAllocation';
 
 /* ----------------------------------------------------------------- market */
 
@@ -189,6 +199,17 @@ export type LeftToolsBoard = {
   daHomeAway: ToolFlag[];
   daHalves: ToolFlag[];
   opposites: ToolFlag[];
+  /** PEG · M1/M2 · T/L · T/LL · Normal + DA allocation lines. */
+  pegAllocation: ToolFlag[];
+  /** Home/Away · 1st H / 2nd H · Colours · Opposites — where they work. */
+  practical: PegPracticalExample[];
+  /** Structured reads for home / away (BTTS% primary call). */
+  pegReads: {
+    homeTl: { normal: TeamAllocationRead; da: TeamAllocationRead };
+    awayTl: { normal: TeamAllocationRead; da: TeamAllocationRead };
+    homeTll: { normal: TeamAllocationRead; da: TeamAllocationRead } | null;
+    awayTll: { normal: TeamAllocationRead; da: TeamAllocationRead } | null;
+  } | null;
 };
 
 /** Right side — strategy layer. */
@@ -432,6 +453,11 @@ export type MeasureFixtureInput = {
    * for the full skeleton.
    */
   detail?: boolean;
+  /**
+   * Other active league exports for T/LL (one pot). Cap upstream — Measure
+   * only slices when detail:true.
+   */
+  worldBundles?: { competition: string; stats: TeamStatsExport }[] | null;
 };
 
 /* ----------------------------------------------------------------- helpers */
@@ -657,10 +683,113 @@ function countOk(flags: ToolFlag[]): { hits: number; possible: number } {
 
 /* ----------------------------------------------------------------- boards */
 
+function allocationFlag(id: string, side: string, read: TeamAllocationRead): ToolFlag {
+  const ok = read.position != null && (
+    read.kind === 'DA'
+      ? (read.da?.isDA === true || (read.da?.sign != null && read.da.sign !== '0'))
+      : (read.m1Band === 'up' || read.m2Tier === 'Top tier')
+  );
+  return { id, label: `${side} · ${read.scope} · ${read.kind} · ${read.statLabel}`, ok, detail: read.detail };
+}
+
+function buildPegBoard(
+  stats: TeamStatsExport,
+  competition: string,
+  home: SideSnapshot,
+  away: SideSnapshot,
+  worldBundles: { competition: string; stats: TeamStatsExport }[] | null | undefined,
+): {
+  pegAllocation: ToolFlag[];
+  pegReads: NonNullable<LeftToolsBoard['pegReads']>;
+} {
+  const statKey = 'btts_yes';
+  const statLabel = 'BTTS%';
+  const homeTl = teamAllocationInLeague(stats, competition, home.team, home.teamId, statKey, statLabel);
+  const awayTl = teamAllocationInLeague(stats, competition, away.team, away.teamId, statKey, statLabel);
+
+  let homeTll: { normal: TeamAllocationRead; da: TeamAllocationRead } | null = null;
+  let awayTll: { normal: TeamAllocationRead; da: TeamAllocationRead } | null = null;
+
+  const pegAllocation: ToolFlag[] = [
+    allocationFlag('peg_h_tl_n', 'Home', homeTl.normal),
+    allocationFlag('peg_h_tl_da', 'Home', homeTl.da),
+    allocationFlag('peg_a_tl_n', 'Away', awayTl.normal),
+    allocationFlag('peg_a_tl_da', 'Away', awayTl.da),
+  ];
+
+  if (homeTl.normal.m1Band) {
+    pegAllocation.push({
+      id: 'peg_m1_sep',
+      label: `M1 separate · Home ${homeTl.normal.m1Band} (${m1BandLabel(homeTl.normal.m1Band)}) · Away ${awayTl.normal.m1Band ? `${awayTl.normal.m1Band} (${m1BandLabel(awayTl.normal.m1Band)})` : '—'}`,
+      ok: homeTl.normal.m1Band === 'up' || awayTl.normal.m1Band === 'up',
+      detail: `M2 Home ${homeTl.normal.m2Tier ?? '—'} · Away ${awayTl.normal.m2Tier ?? '—'}`,
+    });
+  }
+
+  if (homeTl.da.da) {
+    pegAllocation.push({
+      id: 'peg_h_da_sign',
+      label: `Home DA sign · ${homeTl.da.da.sign} · ${homeTl.da.da.dominant}`,
+      ok: homeTl.da.da.sign !== '0',
+      detail: homeTl.da.position
+        ? `${homeTl.da.position} · |Δ| ${Math.round(homeTl.da.da.magnitude)}`
+        : `|Δ| ${Math.round(homeTl.da.da.magnitude)}`,
+    });
+  }
+  if (awayTl.da.da) {
+    pegAllocation.push({
+      id: 'peg_a_da_sign',
+      label: `Away DA sign · ${awayTl.da.da.sign} · ${awayTl.da.da.dominant}`,
+      ok: awayTl.da.da.sign !== '0',
+      detail: awayTl.da.position
+        ? `${awayTl.da.position} · |Δ| ${Math.round(awayTl.da.da.magnitude)}`
+        : `|Δ| ${Math.round(awayTl.da.da.magnitude)}`,
+    });
+  }
+
+  if (worldBundles?.length) {
+    const slices = worldBundles
+      .filter((b) => b.stats)
+      .map((b) => sliceLeagueStat(b.stats, b.competition, statKey));
+    // Ensure current league is in the pot
+    if (!slices.some((s) => s.competition === competition)) {
+      slices.unshift(sliceLeagueStat(stats, competition, statKey));
+    }
+    homeTll = teamAllocationWorld(slices, competition, home.team, home.teamId, statKey, statLabel);
+    awayTll = teamAllocationWorld(slices, competition, away.team, away.teamId, statKey, statLabel);
+    pegAllocation.push(
+      allocationFlag('peg_h_tll_n', 'Home', homeTll.normal),
+      allocationFlag('peg_h_tll_da', 'Home', homeTll.da),
+      allocationFlag('peg_a_tll_n', 'Away', awayTll.normal),
+      allocationFlag('peg_a_tll_da', 'Away', awayTll.da),
+    );
+    for (const [side, pack] of [['Home', homeTll], ['Away', awayTll]] as const) {
+      if (pack.normal.position && pack.normal.value != null) {
+        const rank = Number(pack.normal.position.split('/')[0]);
+        const total = Number(pack.normal.position.split('/')[1]);
+        const call = callRelationFromRank(rank, total);
+        pegAllocation.push({
+          id: `peg_${side === 'Home' ? 'h' : 'a'}_tll_call`,
+          label: `${side} T/LL call · ${call}`,
+          ok: call === 'strong call',
+          detail: `${pack.normal.position} · Top 200 strong / Bottom 200 weak`,
+        });
+      }
+    }
+  }
+
+  return {
+    pegAllocation,
+    pegReads: { homeTl, awayTl, homeTll, awayTll },
+  };
+}
+
 function buildLeft(
   stats: TeamStatsExport,
   home: SideSnapshot,
   away: SideSnapshot,
+  competition: string,
+  worldBundles?: { competition: string; stats: TeamStatsExport }[] | null,
 ): LeftToolsBoard {
   const coreKeys: { key: string; label: string; raw?: boolean }[] = [
     { key: 'ppg', label: 'PPG', raw: true },
@@ -741,6 +870,8 @@ function buildLeft(
   const oppAway = buildOppositeStats(stats, 'comp', 'away').find((r) => teamKey(r.team) === teamKey(away.team));
   const opposites = [...oppositeFlags(oppHome, 'Home'), ...oppositeFlags(oppAway, 'Away')];
 
+  const peg = buildPegBoard(stats, competition || 'League', home, away, worldBundles);
+
   return {
     method: 'method1',
     homeStats,
@@ -752,6 +883,9 @@ function buildLeft(
     daHomeAway,
     daHalves,
     opposites,
+    pegAllocation: peg.pegAllocation,
+    practical: PEG_PRACTICAL_EXAMPLES,
+    pegReads: peg.pegReads,
   };
 }
 
@@ -1096,6 +1230,9 @@ function emptyLeft(): LeftToolsBoard {
     scoringHome: [], scoringAway: [],
     concedingHome: [], concedingAway: [],
     daHomeAway: [], daHalves: [], opposites: [],
+    pegAllocation: [],
+    practical: [],
+    pegReads: null,
   };
 }
 
@@ -1131,7 +1268,9 @@ export function measureFixture(input: MeasureFixtureInput): FixtureMeasurement {
     : null;
 
   const wantDetail = input.detail !== false;
-  const left = input.stats && eligible && wantDetail ? buildLeft(input.stats, home, away) : emptyLeft();
+  const left = input.stats && eligible && wantDetail
+    ? buildLeft(input.stats, home, away, input.competition ?? 'League', input.worldBundles)
+    : emptyLeft();
   const right = eligible ? buildRight(home, away, approach, letter) : emptyRight();
   const register = eligible
     ? buildRegister(right, approach)
