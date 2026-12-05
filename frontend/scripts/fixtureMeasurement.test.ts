@@ -4,6 +4,7 @@
 import type { TeamStatRow, TeamStatsExport } from '../types/data';
 import {
   BTTS_PROB_FLOOR,
+  PEG_GROUPS,
   SYSTEM_WEIGHTS,
   measureFixture,
   resolveWeights,
@@ -112,7 +113,12 @@ console.log('\nFT BTTS · full skeleton boards');
 
   check('register score has hits', m.register.hits > 0 && m.register.possible > 0, `${m.register.hits}/${m.register.possible}`);
   check('rule1 has 14 slots', m.rule1.length === 14);
+  check('rule1 FT home/away are slots 1–2', m.rule1[0].n === 1 && m.rule1[1].n === 2 && m.rule1[0].id === 'ft_home');
+  check('character mixing is slots 3–4', m.rule1[2].n === 3 && m.rule1[3].n === 4 && m.rule1[2].id === 'char_mix_home' && m.rule1[3].id === 'char_mix_away');
   check('rule1 FT home/away can hit', m.rule1[0].ok && m.rule1[1].ok);
+  check('scoring 4-point block present', m.scoringPoints.possible === 4 && m.scoringPoints.items.length === 4);
+  check('scoring points land on register', m.register.scoring.points === m.scoringPoints.points);
+  check('Peg groups use Roman I–VII', PEG_GROUPS.every((g, i) => g.roman === (['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'] as const)[i]));
 
   const league = m.groups.find((g) => g.groupId === 'league_prob')!;
   check('league_prob earns full system weight (7)', league.earned === SYSTEM_WEIGHTS.league_prob, String(league.earned));

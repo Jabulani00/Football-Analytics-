@@ -149,7 +149,7 @@ function PegBars({ m }: { m: FixtureMeasurement }) {
         const pct = g.weight > 0 ? Math.min(100, Math.round((g.earned / g.weight) * 100)) : 0;
         return (
           <View key={g.groupId} style={styles.pegBarRow}>
-            <Text style={styles.pegBarLabel}>G{def.rank}</Text>
+            <Text style={styles.pegBarLabel}>{def.roman}</Text>
             <View style={styles.pegBarTrack}>
               <View style={[styles.pegBarFill, {
                 width: `${pct}%`,
@@ -160,6 +160,25 @@ function PegBars({ m }: { m: FixtureMeasurement }) {
           </View>
         );
       })}
+    </View>
+  );
+}
+
+function ScoringBoard({ m }: { m: FixtureMeasurement }) {
+  const s = m.scoringPoints;
+  return (
+    <View style={styles.block}>
+      <View style={styles.blockHead}>
+        <Text style={styles.blockTitle}>Scoring · 4 points</Text>
+        <Text style={styles.blockCount}>{s.points}/{s.possible}</Text>
+      </View>
+      <Text style={styles.flagDetail}>Sc/m · Sc% · Sc/F · 1H↔2H — each cleared = 1 point on register the Score</Text>
+      {s.items.map((it) => (
+        <Text key={it.id} style={[styles.flagLine, { color: it.ok ? theme.accentGreen : theme.textMuted }]}>
+          {it.ok ? '✓' : '·'} {it.label}
+          <Text style={styles.flagDetail}> — {it.detail}</Text>
+        </Text>
+      ))}
     </View>
   );
 }
@@ -182,6 +201,10 @@ function KeyReads({ m }: { m: FixtureMeasurement }) {
       <View style={styles.keyCell}>
         <Text style={styles.keyLabel}>Rule 1</Text>
         <Text style={styles.keyValue}>{m.rule1.filter((s) => s.ok).length}/14</Text>
+      </View>
+      <View style={styles.keyCell}>
+        <Text style={styles.keyLabel}>Scoring</Text>
+        <Text style={styles.keyValue}>{m.scoringPoints.points}/4</Text>
       </View>
     </View>
   );
@@ -322,7 +345,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
   return (
     <View style={styles.wrap}>
       <Text style={styles.hint}>
-        Measure · Skeleton live board · Full-time Rule 1 · Peg (Gr 1 = 7 … Gr 7 = 1). Left Tools (M1/M2) · Right Strategy · register the Score.
+        Measure · Skeleton live board · Full-time Rule 1 · Peg Roman I–VII (I = 7 … VII = 1). Scoring 4 points · Left Tools (M1/M2) · Right Strategy · register the Score.
         Gate: Overall MP ≥ 8 · Home MP ≥ 4 · Away MP ≥ 4 · BTTS% floor {BTTS_PROB_FLOOR}. Tap a fixture — Skeleton tab shows every section.
       </Text>
 
@@ -391,7 +414,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
         <View style={styles.weightsCard}>
           <View style={styles.weightsHead}>
             <Text style={styles.weightsTitle}>
-              Peg · {pointMode === 'system' ? 'system (Gr 1 = 7 … Gr 7 = 1)' : 'manual points'}
+              Peg · {pointMode === 'system' ? 'system (Roman I = 7 … VII = 1)' : 'manual points'}
             </Text>
             <View style={styles.modeRow}>
               {([['system', 'System'], ['manual', 'Manual']] as const).map(([v, label]) => {
@@ -412,7 +435,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
           <View style={styles.weightGrid}>
             {PEG_GROUPS.map((g) => (
               <View key={g.id} style={styles.weightRow}>
-                <Text style={styles.weightRank}>G{g.rank}</Text>
+                <Text style={styles.weightRank}>{g.roman}</Text>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.weightLabel}>{g.label}</Text>
                   <Text style={styles.weightNote} numberOfLines={1}>{g.note}</Text>
@@ -522,6 +545,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                               <Text style={styles.sideTitle}>Left · Tools (M 1 / M 2) · Above/below the league Avg stats</Text>
                               <StatGrid title={`Home Team · ${r.homeName}`} rows={m.left.homeStats} />
                               <StatGrid title={`Away Team · ${r.awayName}`} rows={m.left.awayStats} />
+                              <ScoringBoard m={m} />
                               <StatGrid title="Scoring · Sc* · Sc% · Sc/m · Sc/F" rows={m.left.scoringHome} />
                               <StatGrid title="Scoring · Away" rows={m.left.scoringAway} />
                               <StatGrid title="Conceding · Conc* · Conc% · Conc/m · Conc/F" rows={m.left.concedingHome} />
@@ -543,7 +567,10 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                               <FlagList title="Colour verification" flags={m.right.colourVerification} />
                               <View style={styles.registerBox}>
                                 <Text style={styles.registerTitle}>{m.register.label}</Text>
-                                <Text style={styles.registerScore}>{m.register.hits}/{m.register.possible}</Text>
+                                <Text style={styles.registerScore}>
+                                  {m.register.hits}/{m.register.possible}
+                                  {' · '}Scoring {m.register.scoring.points}/4
+                                </Text>
                                 <Text style={styles.registerNote}>{m.register.note}</Text>
                               </View>
                               <Text style={styles.sideTitle}>Full-time · Rule 1 · {m.rule1.filter((s) => s.ok).length}/14</Text>
@@ -559,7 +586,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                                   <Text style={{ color: s.ok ? theme.accentGreen : theme.textFaint }}>{s.ok ? '✓' : '·'}</Text>
                                 </View>
                               ))}
-                              <Text style={styles.sideTitle}>Peg · 7 grades · {m.total}/{m.max} ({m.strengthPct}%)</Text>
+                              <Text style={styles.sideTitle}>Peg · Roman I–VII · {m.total}/{m.max} ({m.strengthPct}%)</Text>
                               <PegBars m={m} />
                             </>
                           ) : (
@@ -593,11 +620,15 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                             Preferred market · {m.topMarkets.join(' · ')}
                             {m.characterMixNote ? ` · Character mixing · ${m.characterMixNote}` : ''}
                           </Text>
-                          <Text style={styles.sectionEyebrow}>Peg snapshot</Text>
+                          <Text style={styles.sectionEyebrow}>Peg snapshot · Roman I–VII</Text>
                           <PegBars m={m} />
+                          <ScoringBoard m={m} />
                           <View style={styles.registerBox}>
                             <Text style={styles.registerTitle}>{m.register.label}</Text>
-                            <Text style={styles.registerScore}>{m.register.hits}/{m.register.possible}</Text>
+                            <Text style={styles.registerScore}>
+                              {m.register.hits}/{m.register.possible}
+                              {' · '}Scoring {m.register.scoring.points}/4
+                            </Text>
                             <Text style={styles.registerNote}>{m.register.note}</Text>
                           </View>
                         </View>
@@ -606,6 +637,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                       {detailTab === 'tools' && m.eligible ? (
                         <View style={styles.tabBody}>
                           <Text style={styles.sideTitle}>Left · Tools (M 1 / M 2) · Above/below the league Avg stats</Text>
+                          <ScoringBoard m={m} />
                           <StatGrid title={`Home Team · ${r.homeName}`} rows={m.left.homeStats} />
                           <StatGrid title={`Away Team · ${r.awayName}`} rows={m.left.awayStats} />
                           <StatGrid title="Scoring · Sc* · Sc% · Sc/m · Sc/F" rows={m.left.scoringHome} />
@@ -636,9 +668,13 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                           <FlagList title="Scarcity" flags={m.right.scarcity} />
                           <FlagList title="limiting stats · up & down" flags={m.right.limiting} />
                           <FlagList title="Colour verification" flags={m.right.colourVerification} />
+                          <ScoringBoard m={m} />
                           <View style={styles.registerBox}>
                             <Text style={styles.registerTitle}>{m.register.label}</Text>
-                            <Text style={styles.registerScore}>{m.register.hits}/{m.register.possible}</Text>
+                            <Text style={styles.registerScore}>
+                              {m.register.hits}/{m.register.possible}
+                              {' · '}Scoring {m.register.scoring.points}/4
+                            </Text>
                             <Text style={styles.registerNote}>{m.register.note}</Text>
                           </View>
                         </View>
@@ -666,14 +702,14 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
 
                       {detailTab === 'pegs' ? (
                         <View style={styles.tabBody}>
-                          <Text style={styles.sideTitle}>Peg · 7 grades · {m.total}/{m.max} ({m.strengthPct}%)</Text>
+                          <Text style={styles.sideTitle}>Peg · Roman I–VII · {m.total}/{m.max} ({m.strengthPct}%)</Text>
                           <PegBars m={m} />
                           {m.groups.map((g) => {
                             const def = PEG_GROUPS.find((x) => x.id === g.groupId)!;
                             return (
                               <View key={g.groupId} style={styles.groupBlock}>
                                 <View style={styles.groupHead}>
-                                  <Text style={styles.groupTitle}>Gr {def.rank} · {def.label}</Text>
+                                  <Text style={styles.groupTitle}>{def.roman} · {def.label}</Text>
                                   <Text style={styles.groupScore}>{g.earned}/{g.weight}</Text>
                                 </View>
                                 <Text style={styles.weightNote}>{def.note}</Text>

@@ -60,24 +60,33 @@ export type PegGroupId =
   | 'last5'
   | 'half_relation';
 
+/** Stats-grading Roman figures I–VII on the Peg scoreboard. */
+export type PegRoman = 'I' | 'II' | 'III' | 'IV' | 'V' | 'VI' | 'VII';
+
 export type PegGroupDef = {
   id: PegGroupId;
   rank: 1 | 2 | 3 | 4 | 5 | 6 | 7;
+  /** Same ladder as stats grading Roman groups. */
+  roman: PegRoman;
   label: string;
   short: string;
   note: string;
 };
 
-/** Seven graders — Gr1 = 7 pts … Gr7 = 1 pt (system). */
+/** Seven graders — Roman I = 7 pts … VII = 1 pt (system). */
 export const PEG_GROUPS: PegGroupDef[] = [
-  { id: 'league_prob', rank: 1, short: 'League · prob', label: 'League / probability core', note: 'Home BTTS% (home) and Away BTTS% (away) each clear the 65% floor.' },
-  { id: 'characters', rank: 2, short: 'Characters', label: 'Characters favour BTTS', note: 'Sc × Conc characters and the BTTS mix / strategy letter.' },
-  { id: 'limiting', rank: 3, short: 'Limiting', label: 'Limiting stats', note: 'Sc↑ / Conc↑ support BTTS; Sc↓ / FTS↑ / CS↑ suppress it.' },
-  { id: 'da_power', rank: 4, short: 'DA · tools', label: 'DA optimisation', note: 'Home/Away · 1H/2H dominance, opposite pairs, colour lean.' },
-  { id: 'enhancer', rank: 5, short: 'Enhancer', label: 'Strategy enhancer', note: 'Overall BTTS, trigger, allowing, concoction.' },
-  { id: 'last5', rank: 6, short: 'Last 5', label: 'Recent · last 5 / last game', note: 'Last-5 and last-game narrative support.' },
-  { id: 'half_relation', rank: 7, short: '1H ↔ 2H', label: '1H / 2H relation', note: 'Half BTTS lean + half-dominance relation.' },
+  { id: 'league_prob', rank: 1, roman: 'I', short: 'League · prob', label: 'League / probability core', note: 'Home BTTS% (home) and Away BTTS% (away) each clear the 65% floor.' },
+  { id: 'characters', rank: 2, roman: 'II', short: 'Characters', label: 'Characters favour BTTS', note: 'Sc × Conc characters and the BTTS mix / strategy letter.' },
+  { id: 'limiting', rank: 3, roman: 'III', short: 'Limiting', label: 'Limiting stats', note: 'Sc↑ / Conc↑ support BTTS; Sc↓ / FTS↑ / CS↑ suppress it.' },
+  { id: 'da_power', rank: 4, roman: 'IV', short: 'DA · tools', label: 'DA optimisation', note: 'Home/Away · 1H/2H dominance, opposite pairs, colour lean.' },
+  { id: 'enhancer', rank: 5, roman: 'V', short: 'Enhancer', label: 'Strategy enhancer', note: 'Overall BTTS, trigger, allowing, concoction.' },
+  { id: 'last5', rank: 6, roman: 'VI', short: 'Last 5', label: 'Recent · last 5 / last game', note: 'Last-5 and last-game narrative support.' },
+  { id: 'half_relation', rank: 7, roman: 'VII', short: '1H ↔ 2H', label: '1H / 2H relation', note: 'Half BTTS lean + half-dominance relation.' },
 ];
+
+export const PEG_ROMAN_BY_RANK: Record<1 | 2 | 3 | 4 | 5 | 6 | 7, PegRoman> = {
+  1: 'I', 2: 'II', 3: 'III', 4: 'IV', 5: 'V', 6: 'VI', 7: 'VII',
+};
 
 export const PEG_GROUP_BY_ID = Object.fromEntries(PEG_GROUPS.map((g) => [g.id, g])) as Record<PegGroupId, PegGroupDef>;
 
@@ -225,6 +234,22 @@ export type RightStrategyBoard = {
   colourVerification: ToolFlag[];
 };
 
+/** Scoring tree · 4 points (each stat = 1). */
+export type ScoringPointHit = {
+  id: 'sc_m' | 'sc_pct' | 'sc_f' | 'sc_half';
+  label: string;
+  ok: boolean;
+  detail: string;
+};
+
+export type ScoringPoints = {
+  /** Hits that cleared — each is 1 point on the register. */
+  hits: number;
+  possible: 4;
+  points: number;
+  items: ScoringPointHit[];
+};
+
 export type RegisterScore = {
   approach: GoalsApproach;
   label: string;
@@ -232,6 +257,8 @@ export type RegisterScore = {
   /** Accumulated strategy hits that backed the approach. */
   hits: number;
   possible: number;
+  /** Scoring · Sc/m · Sc% · Sc/F · Sc 1H↔2H — each 1 of 4 points. */
+  scoring: ScoringPoints;
 };
 
 /** Page 2 · Full-time Rule 1 — 14 paired slots. */
@@ -303,6 +330,8 @@ export type FixtureMeasurement = {
   left: LeftToolsBoard;
   right: RightStrategyBoard;
   register: RegisterScore;
+  /** Scoring 4-point block (also nested on register.scoring). */
+  scoringPoints: ScoringPoints;
   rule1: Rule1Slot[];
   groups: GroupScore[];
   total: number;
@@ -412,6 +441,11 @@ function buildVerdict(opts: {
   if (ruleHits >= 8) why.push(`Full-time Rule 1 · ${ruleHits}/14`);
   else if (ruleHits <= 4) watch.push(`Full-time Rule 1 · ${ruleHits}/14`);
 
+  if (register.scoring.points > 0) {
+    why.push(`Scoring · ${register.scoring.points}/4 points (Sc/m · Sc% · Sc/F · 1H↔2H)`);
+  } else {
+    watch.push('Scoring · 0/4 points');
+  }
   if (register.possible > 0 && register.hits / register.possible >= 0.55) {
     why.push(`register the Score · ${register.hits}/${register.possible} · goals ${approach === 'up' ? '↑' : '↓'} approach`);
   }
@@ -1070,7 +1104,81 @@ function buildRight(
   return { enhanced, concoction, trigger, allowing, hunger, scarcity, limiting, colourVerification };
 }
 
-function buildRegister(right: RightStrategyBoard, approach: GoalsApproach): RegisterScore {
+/**
+ * Scoring · 4 points — Sc/m · Sc% · Sc/F · Sc 1H↔2H compare.
+ * Each cleared item = 1 point on the register (e.g. 2/4 → 2 points).
+ */
+export function buildScoringPoints(home: SideSnapshot, away: SideSnapshot, approach: GoalsApproach): ScoringPoints {
+  const goalsUp = approach === 'up';
+  // Abundance path wants both sides scoring; suppression flips the Sc/m / Sc% bars.
+  const scMOk = goalsUp
+    ? (home.scAvg ?? 0) >= 1 && (away.scAvg ?? 0) >= 1
+    : (home.scAvg ?? 99) < 1 || (away.scAvg ?? 99) < 1;
+  const scPctOk = goalsUp
+    ? (home.scPct ?? 0) >= 60 && (away.scPct ?? 0) >= 60
+    : (home.scPct ?? 100) < 40 || (away.scPct ?? 100) < 40;
+  const scFOk = goalsUp
+    ? (home.scoredFirst ?? 0) >= 40 && (away.scoredFirst ?? 0) >= 40
+    : (home.scoredFirst ?? 100) < 40 || (away.scoredFirst ?? 100) < 40;
+
+  const halfCompare = (s: SideSnapshot): boolean => {
+    if (s.sc1hShare == null || s.sc2hShare == null) return false;
+    // Comparing 1H vs 2H scoring share — both halves readable and a lean exists
+    // (or both contribute ≥ 35% so scoring is not one-half only).
+    const gap = Math.abs(s.sc1hShare - s.sc2hShare);
+    return gap >= 15 || (s.sc1hShare >= 35 && s.sc2hShare >= 35);
+  };
+  const scHalfOk = halfCompare(home) || halfCompare(away);
+
+  const items: ScoringPointHit[] = [
+    {
+      id: 'sc_m',
+      label: 'Scoring per match · Sc/m',
+      ok: scMOk,
+      detail: `H ${fmtAvg(home.scAvg)} · A ${fmtAvg(away.scAvg)}${goalsUp ? ' · need both ≥ 1' : ' · unders lean'}`,
+    },
+    {
+      id: 'sc_pct',
+      label: 'Scoring percent · Sc%',
+      ok: scPctOk,
+      detail: `H ${fmtPct(home.scPct)} · A ${fmtPct(away.scPct)}${goalsUp ? ' · need both ≥ 60%' : ' · unders lean'}`,
+    },
+    {
+      id: 'sc_f',
+      label: 'Scored first · Sc/F',
+      ok: scFOk,
+      detail: `H ${fmtPct(home.scoredFirst)} · A ${fmtPct(away.scoredFirst)}`,
+    },
+    {
+      id: 'sc_half',
+      label: 'Scoring · 1st H ↔ 2nd H compare',
+      ok: scHalfOk,
+      detail: `H 1H ${fmtPct(home.sc1hShare)} / 2H ${fmtPct(home.sc2hShare)} · A 1H ${fmtPct(away.sc1hShare)} / 2H ${fmtPct(away.sc2hShare)}`,
+    },
+  ];
+  const hits = items.filter((i) => i.ok).length;
+  return { hits, possible: 4, points: hits, items };
+}
+
+function emptyScoring(): ScoringPoints {
+  return {
+    hits: 0,
+    possible: 4,
+    points: 0,
+    items: [
+      { id: 'sc_m', label: 'Scoring per match · Sc/m', ok: false, detail: 'gated' },
+      { id: 'sc_pct', label: 'Scoring percent · Sc%', ok: false, detail: 'gated' },
+      { id: 'sc_f', label: 'Scored first · Sc/F', ok: false, detail: 'gated' },
+      { id: 'sc_half', label: 'Scoring · 1st H ↔ 2nd H compare', ok: false, detail: 'gated' },
+    ],
+  };
+}
+
+function buildRegister(
+  right: RightStrategyBoard,
+  approach: GoalsApproach,
+  scoring: ScoringPoints,
+): RegisterScore {
   const bags = [
     right.enhanced, right.concoction, right.trigger, right.allowing,
     right.hunger, right.colourVerification,
@@ -1097,34 +1205,43 @@ function buildRegister(right: RightStrategyBoard, approach: GoalsApproach): Regi
   if (approach === 'down') hits += scarce.hits;
   else hits += scarce.possible - scarce.hits; // scarcity absence helps ↑
 
+  // Scoring 4-point block — each cleared stat = 1 register point.
+  hits += scoring.points;
+  possible += scoring.possible;
+
   return {
     approach,
     label: approach === 'up' ? 'Register · goals ↑' : 'Register · goals ↓',
     note: approach === 'up'
-      ? 'BTTS / goals abundance path — score when left tools + right hits align.'
-      : 'Unders / suppression path — score when scarcity and limiting ↓ align.',
+      ? `BTTS / goals abundance — Scoring ${scoring.points}/4 + right-strategy hits.`
+      : `Unders / suppression — Scoring ${scoring.points}/4 + scarcity / limiting ↓.`,
     hits,
     possible,
+    scoring,
   };
 }
 
+/**
+ * Full-time Rule 1 — 14 slots.
+ * Character mixing is the second pair (3–4), not last.
+ */
 function buildRule1(home: SideSnapshot, away: SideSnapshot, letter: StrategyLetter | null): Rule1Slot[] {
   const venueOk = (s: SideSnapshot, v: number | null) => (v ?? 0) >= BTTS_PROB_FLOOR;
   const slots: Rule1Slot[] = [
     { id: 'ft_home', n: 1, label: 'Home · FT league/team', side: 'home', ok: venueOk(home, home.venueBtts), valueText: fmtPct(home.venueBtts), detail: `home BTTS ${fmtPct(home.venueBtts)} · overall ${fmtPct(home.overallBtts)}` },
     { id: 'ft_away', n: 2, label: 'Away · FT league/team', side: 'away', ok: venueOk(away, away.venueBtts), valueText: fmtPct(away.venueBtts), detail: `away BTTS ${fmtPct(away.venueBtts)} · overall ${fmtPct(away.overallBtts)}` },
-    { id: 'h1_home', n: 3, label: 'Home · 1st half', side: 'home', ok: (home.htBtts ?? 0) >= 40, valueText: fmtPct(home.htBtts), detail: `1H BTTS ${fmtPct(home.htBtts)} · Sc* ${fmtPct(home.sc1hShare)}` },
-    { id: 'h1_away', n: 4, label: 'Away · 1st half', side: 'away', ok: (away.htBtts ?? 0) >= 40, valueText: fmtPct(away.htBtts), detail: `1H BTTS ${fmtPct(away.htBtts)} · Sc* ${fmtPct(away.sc1hShare)}` },
-    { id: 'h2_home', n: 5, label: 'Home · 2nd half', side: 'home', ok: (home.h2Btts ?? 0) >= 40, valueText: fmtPct(home.h2Btts), detail: `2H BTTS ${fmtPct(home.h2Btts)} · Sc* ${fmtPct(home.sc2hShare)}` },
-    { id: 'h2_away', n: 6, label: 'Away · 2nd half', side: 'away', ok: (away.h2Btts ?? 0) >= 40, valueText: fmtPct(away.h2Btts), detail: `2H BTTS ${fmtPct(away.h2Btts)} · Sc* ${fmtPct(away.sc2hShare)}` },
-    { id: 'last5_home', n: 7, label: 'Home · last 5 / recent', side: 'home', ok: (home.last5Btts ?? 0) >= 60, valueText: fmtPct(home.last5Btts), detail: `L5 BTTS ${fmtPct(home.last5Btts)} · L5 Sc% ${fmtPct(home.last5ScPct)}` },
-    { id: 'last5_away', n: 8, label: 'Away · last 5 / recent', side: 'away', ok: (away.last5Btts ?? 0) >= 60, valueText: fmtPct(away.last5Btts), detail: `L5 BTTS ${fmtPct(away.last5Btts)} · L5 Sc% ${fmtPct(away.last5ScPct)}` },
-    { id: 'last_game_home', n: 9, label: 'Home · last game', side: 'home', ok: home.lastGameBtts === true || home.lastGameScored === true, valueText: home.lastGameBtts == null ? '—' : home.lastGameBtts ? 'BTTS' : home.lastGameScored ? 'Scored' : 'Blank', detail: `BTTS ${home.lastGameBtts == null ? '—' : home.lastGameBtts ? 'yes' : 'no'} · scored ${home.lastGameScored == null ? '—' : home.lastGameScored ? 'yes' : 'no'}` },
-    { id: 'last_game_away', n: 10, label: 'Away · last game', side: 'away', ok: away.lastGameBtts === true || away.lastGameScored === true, valueText: away.lastGameBtts == null ? '—' : away.lastGameBtts ? 'BTTS' : away.lastGameScored ? 'Scored' : 'Blank', detail: `BTTS ${away.lastGameBtts == null ? '—' : away.lastGameBtts ? 'yes' : 'no'} · scored ${away.lastGameScored == null ? '—' : away.lastGameScored ? 'yes' : 'no'}` },
-    { id: 'half_rel_home', n: 11, label: 'Home · 1H/2H relation', side: 'home', ok: (home.htBtts != null && home.h2Btts != null && Math.max(home.htBtts, home.h2Btts) >= 40), valueText: `1H ${fmtPct(home.htBtts)} / 2H ${fmtPct(home.h2Btts)}`, detail: 'half relation vs BTTS objective' },
-    { id: 'half_rel_away', n: 12, label: 'Away · 1H/2H relation', side: 'away', ok: (away.htBtts != null && away.h2Btts != null && Math.max(away.htBtts, away.h2Btts) >= 40), valueText: `1H ${fmtPct(away.htBtts)} / 2H ${fmtPct(away.h2Btts)}`, detail: 'half relation vs BTTS objective' },
-    { id: 'char_mix_home', n: 13, label: 'Home · character', side: 'home', ok: home.character != null && (home.character.colour === 'green' || home.character.colour === 'middle'), valueText: home.character ? `#${home.character.n}` : '—', detail: home.character ? `${home.character.name} · ${home.character.colour}` : 'no character' },
-    { id: 'char_mix_away', n: 14, label: 'Away · character mixing', side: 'away', ok: away.character != null && (letter === 'A' || letter === 'B' || letter === 'C' || (away.character.colour === 'green' || away.character.colour === 'middle')), valueText: letter ? `Letter ${letter}` : (away.character ? `#${away.character.n}` : '—'), detail: home.character && away.character ? `${home.character.name} × ${away.character.name}` : 'mix pending' },
+    { id: 'char_mix_home', n: 3, label: 'Home · character mixing', side: 'home', ok: home.character != null && (home.character.colour === 'green' || home.character.colour === 'middle'), valueText: home.character ? `#${home.character.n}` : '—', detail: home.character ? `${home.character.name} · ${home.character.colour}` : 'no character' },
+    { id: 'char_mix_away', n: 4, label: 'Away · character mixing', side: 'away', ok: away.character != null && (letter === 'A' || letter === 'B' || letter === 'C' || (away.character.colour === 'green' || away.character.colour === 'middle')), valueText: letter ? `Letter ${letter}` : (away.character ? `#${away.character.n}` : '—'), detail: home.character && away.character ? `${home.character.name} × ${away.character.name}` : 'mix pending' },
+    { id: 'h1_home', n: 5, label: 'Home · 1st half', side: 'home', ok: (home.htBtts ?? 0) >= 40, valueText: fmtPct(home.htBtts), detail: `1H BTTS ${fmtPct(home.htBtts)} · Sc* ${fmtPct(home.sc1hShare)}` },
+    { id: 'h1_away', n: 6, label: 'Away · 1st half', side: 'away', ok: (away.htBtts ?? 0) >= 40, valueText: fmtPct(away.htBtts), detail: `1H BTTS ${fmtPct(away.htBtts)} · Sc* ${fmtPct(away.sc1hShare)}` },
+    { id: 'h2_home', n: 7, label: 'Home · 2nd half', side: 'home', ok: (home.h2Btts ?? 0) >= 40, valueText: fmtPct(home.h2Btts), detail: `2H BTTS ${fmtPct(home.h2Btts)} · Sc* ${fmtPct(home.sc2hShare)}` },
+    { id: 'h2_away', n: 8, label: 'Away · 2nd half', side: 'away', ok: (away.h2Btts ?? 0) >= 40, valueText: fmtPct(away.h2Btts), detail: `2H BTTS ${fmtPct(away.h2Btts)} · Sc* ${fmtPct(away.sc2hShare)}` },
+    { id: 'last5_home', n: 9, label: 'Home · last 5 / recent', side: 'home', ok: (home.last5Btts ?? 0) >= 60, valueText: fmtPct(home.last5Btts), detail: `L5 BTTS ${fmtPct(home.last5Btts)} · L5 Sc% ${fmtPct(home.last5ScPct)}` },
+    { id: 'last5_away', n: 10, label: 'Away · last 5 / recent', side: 'away', ok: (away.last5Btts ?? 0) >= 60, valueText: fmtPct(away.last5Btts), detail: `L5 BTTS ${fmtPct(away.last5Btts)} · L5 Sc% ${fmtPct(away.last5ScPct)}` },
+    { id: 'last_game_home', n: 11, label: 'Home · last game', side: 'home', ok: home.lastGameBtts === true || home.lastGameScored === true, valueText: home.lastGameBtts == null ? '—' : home.lastGameBtts ? 'BTTS' : home.lastGameScored ? 'Scored' : 'Blank', detail: `BTTS ${home.lastGameBtts == null ? '—' : home.lastGameBtts ? 'yes' : 'no'} · scored ${home.lastGameScored == null ? '—' : home.lastGameScored ? 'yes' : 'no'}` },
+    { id: 'last_game_away', n: 12, label: 'Away · last game', side: 'away', ok: away.lastGameBtts === true || away.lastGameScored === true, valueText: away.lastGameBtts == null ? '—' : away.lastGameBtts ? 'BTTS' : away.lastGameScored ? 'Scored' : 'Blank', detail: `BTTS ${away.lastGameBtts == null ? '—' : away.lastGameBtts ? 'yes' : 'no'} · scored ${away.lastGameScored == null ? '—' : away.lastGameScored ? 'yes' : 'no'}` },
+    { id: 'half_rel_home', n: 13, label: 'Home · 1H/2H relation · 4 Separators', side: 'home', ok: (home.htBtts != null && home.h2Btts != null && Math.max(home.htBtts, home.h2Btts) >= 40), valueText: `1H ${fmtPct(home.htBtts)} / 2H ${fmtPct(home.h2Btts)}`, detail: 'half relation vs BTTS objective' },
+    { id: 'half_rel_away', n: 14, label: 'Away · 1H/2H relation · 4 Separators', side: 'away', ok: (away.htBtts != null && away.h2Btts != null && Math.max(away.htBtts, away.h2Btts) >= 40), valueText: `1H ${fmtPct(away.htBtts)} / 2H ${fmtPct(away.h2Btts)}`, detail: 'half relation vs BTTS objective' },
   ];
   return slots;
 }
@@ -1295,9 +1412,17 @@ export function measureFixture(input: MeasureFixtureInput): FixtureMeasurement {
     ? buildLeft(input.stats, home, away, input.competition ?? 'League', input.worldBundles)
     : emptyLeft();
   const right = eligible ? buildRight(home, away, approach, letter) : emptyRight();
+  const scoringPoints = eligible ? buildScoringPoints(home, away, approach) : emptyScoring();
   const register = eligible
-    ? buildRegister(right, approach)
-    : { approach, label: approach === 'up' ? 'Register · goals ↑' : 'Register · goals ↓', note: 'gated out', hits: 0, possible: 0 };
+    ? buildRegister(right, approach, scoringPoints)
+    : {
+        approach,
+        label: approach === 'up' ? 'Register · goals ↑' : 'Register · goals ↓',
+        note: 'gated out',
+        hits: 0,
+        possible: 0,
+        scoring: emptyScoring(),
+      };
   const rule1 = buildRule1(home, away, letter);
 
   const gateHit = (g: PegGroupId, w: number): GroupScore => ({
@@ -1364,6 +1489,7 @@ export function measureFixture(input: MeasureFixtureInput): FixtureMeasurement {
     left,
     right,
     register,
+    scoringPoints,
     rule1,
     groups,
     total,

@@ -12,18 +12,18 @@ import { fonts, layout, spacing, theme } from '@/styles/theme';
 
 const RULE1_MAP = [
   { n: '1–2', label: 'Home / Away · FT league + team stats' },
-  { n: '3–4', label: '1st Half · league + team stats' },
-  { n: '5–6', label: '2nd Half · league + team stats' },
-  { n: '7–8', label: 'last 5 / Recent · team stats' },
-  { n: '9–10', label: 'last game' },
-  { n: '11–12', label: '1st H / 2nd H relation · 4 Separators' },
-  { n: '13–14', label: 'Character mixing' },
+  { n: '3–4', label: 'Character mixing' },
+  { n: '5–6', label: '1st Half · league + team stats' },
+  { n: '7–8', label: '2nd Half · league + team stats' },
+  { n: '9–10', label: 'last 5 / Recent · team stats' },
+  { n: '11–12', label: 'last game' },
+  { n: '13–14', label: '1st H / 2nd H relation · 4 Separators' },
 ] as const;
 
 const LEFT_TOOLS = [
   'Above/below the league Avg stats',
   'PPG · Sc/m · Conc/m · Sc% · Conc% · BTTS% · AVG · FTS · CS',
-  'Scoring · Sc* · Sc% · Sc/m · Sc/F',
+  'Scoring · 4 points · Sc/m · Sc% · Sc/F · Sc 1H↔2H (each = 1)',
   'Conceding · Conc* · Conc% · Conc/m · Conc/F',
   'DA optimisation · Home/Away · 1st H / 2nd H · Colours · Opposites',
   'PEG · M1 (60 up · 40 (M) · down) · M2 (thirds) · T/L · T/LL',
@@ -163,18 +163,35 @@ export default function SkeletonStructureBoard({ live, compact }: Props) {
             </View>
           ))}
 
-          <Text style={styles.section}>Peg · 7 grades · Gr 1 = 7 … Gr 7 = 1</Text>
+          <Text style={styles.section}>Peg · Roman I–VII (stats grading) · I = 7 … VII = 1</Text>
           {PEG_GROUPS.map((g) => (
             <Text key={g.id} style={styles.line}>
-              Gr {g.rank} · {g.label}
+              {g.roman} · {g.label}
               {live ? ` · ${live.groups.find((x) => x.groupId === g.id)?.earned ?? 0}/${SYSTEM_WEIGHTS[g.id]}` : ` · ${SYSTEM_WEIGHTS[g.id]} pts`}
             </Text>
           ))}
 
+          {live?.scoringPoints ? (
+            <View style={styles.liveBox}>
+              <Text style={styles.section}>
+                Scoring · {live.scoringPoints.points}/4 points
+              </Text>
+              {live.scoringPoints.items.map((it) => (
+                <Text key={it.id} style={styles.line}>
+                  {it.ok ? '✓' : '·'} {it.label} — {it.detail}
+                </Text>
+              ))}
+            </View>
+          ) : null}
+
           {live?.register ? (
             <View style={styles.register}>
               <Text style={styles.section}>{live.register.label}</Text>
-              <Text style={styles.line}>{live.register.hits}/{live.register.possible} · {live.register.note}</Text>
+              <Text style={styles.line}>
+                {live.register.hits}/{live.register.possible}
+                {` · Scoring ${live.register.scoring.points}/4`}
+                {` · ${live.register.note}`}
+              </Text>
             </View>
           ) : null}
         </View>
