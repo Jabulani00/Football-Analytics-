@@ -93,9 +93,15 @@ console.log('\nFT BTTS · full skeleton boards');
   check('left scoring tree has Sc*/Sc%/Sc/m/Sc/F', m.left.scoringHome.length === 4);
   check('left conceding tree has 4 reads', m.left.concedingHome.length === 4);
   check('left DA home/away flags exist', m.left.daHomeAway.length > 0);
+  check('left DA H/A labels typed (no undefined)', m.left.daHomeAway.every((f) =>
+    f.label.startsWith('DA H/A') && !/undefined/.test(f.label) && !/undefined/.test(f.detail ?? '')));
+  check('left DA 1H/2H labels typed', m.left.daHalves.every((f) => f.label.startsWith('DA 1H/2H')));
   check('left opposites exist', m.left.opposites.length > 0);
+  check('left DA Opposites labels typed', m.left.opposites.every((f) => f.label.startsWith('DA Opposites')));
   check('left PEG allocation flags exist', m.left.pegAllocation.length > 0);
   check('left DA colours flags exist', m.left.daColours.length >= 2);
+  check('left DA Colour labels typed', m.left.daColours.every((f) => f.label.startsWith('DA Colour')));
+  check('left DA Strength labels typed', m.left.daStrength.every((f) => f.label.startsWith('DA Strength')));
   check('left practical sectors cover Home/Away · halves · Colours · Opposites', m.left.practical.length === 5);
   check('pegReads T/L Normal present', !!m.left.pegReads?.homeTl.normal.position);
   check('Sipho Non-DA/DA call lines next to called stat', m.left.pegCallLines.length === 2

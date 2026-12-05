@@ -95,12 +95,16 @@ function FlagList({ title, flags, limit = 6 }: { title: string; flags: ToolFlag[
         <Text style={styles.blockTitle}>{title}</Text>
         <Text style={styles.blockCount}>{ok}/{flags.length}</Text>
       </View>
-      {flags.slice(0, limit).map((f) => (
-        <Text key={f.id} style={[styles.flagLine, { color: f.ok ? theme.accentGreen : theme.textMuted }]}>
-          {f.ok ? '✓' : '·'} {f.label}
-          {f.detail ? <Text style={styles.flagDetail}> — {f.detail}</Text> : null}
-        </Text>
-      ))}
+      {flags.slice(0, limit).map((f) => {
+        const label = f.label && f.label !== 'undefined' ? f.label : '—';
+        const detail = f.detail && f.detail !== 'undefined' ? f.detail : null;
+        return (
+          <Text key={f.id} style={[styles.flagLine, { color: f.ok ? theme.accentGreen : theme.textMuted }]}>
+            {f.ok ? '✓' : '·'} {label}
+            {detail ? <Text style={styles.flagDetail}> — {detail}</Text> : null}
+          </Text>
+        );
+      })}
       {flags.length > limit ? <Text style={styles.more}>+{flags.length - limit} more</Text> : null}
     </View>
   );
@@ -110,7 +114,7 @@ function PracticalMap({ examples }: { examples: PegPracticalExample[] }) {
   if (!examples.length) return null;
   return (
     <View style={styles.block}>
-      <Text style={styles.blockTitle}>Where they work · Home/Away · 1st H / 2nd H · Colours · Opposites</Text>
+      <Text style={styles.blockTitle}>Where they work · DA H/A · DA 1H/2H · DA Colour · DA Opposites</Text>
       {examples.map((ex) => (
         <View key={ex.id} style={styles.practicalRow}>
           <Text style={styles.practicalSector}>{ex.sector}</Text>
@@ -152,15 +156,15 @@ function SiphoCallBoard({ lines }: { lines: SiphoCallLines[] }) {
   if (!lines.length) return null;
   return (
     <View style={styles.block}>
-      <Text style={styles.blockTitle}>Called stat · BTTS% · Non DA / DA (next to the call)</Text>
+      <Text style={styles.blockTitle}>Called stat · BTTS% · Non DA Peg / DA Peg · H/A (next to the call)</Text>
       {lines.map((board) => (
         <View key={board.side} style={styles.siphoCard}>
           <Text style={styles.siphoSide}>{board.side} · {board.statLabel}</Text>
-          <Text style={styles.siphoHead}>Non DA</Text>
+          <Text style={styles.siphoHead}>Non DA Peg</Text>
           {board.nonDa.map((line) => (
             <Text key={`${board.side}-n-${line}`} style={styles.siphoLine}>{line}</Text>
           ))}
-          <Text style={styles.siphoHead}>DA</Text>
+          <Text style={styles.siphoHead}>DA Peg · H/A</Text>
           {board.da.map((line) => (
             <Text key={`${board.side}-d-${line}`} style={styles.siphoLine}>{line}</Text>
           ))}
@@ -689,12 +693,12 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                               <StatGrid title="Scoring · Away" rows={m.left.scoringAway} />
                               <StatGrid title="Conceding · Conc* · Conc% · Conc/m · Conc/F" rows={m.left.concedingHome} />
                               <StatGrid title="Conceding · Away" rows={m.left.concedingAway} />
-                              <FlagList title="PEG · M1 / M2 · T/L · T/LL · Normal + DA" flags={m.left.pegAllocation} limit={16} />
-                              <FlagList title="DA Tool · Home/Away" flags={m.left.daHomeAway} />
-                              <FlagList title="DA Tool · 1st H / 2nd H" flags={m.left.daHalves} />
-                              <FlagList title="DA Tool · Colours" flags={m.left.daColours} />
-                              <FlagList title="DA Tool · Opposites" flags={m.left.opposites} />
-                              <FlagList title="DA Tool · strength / suppress / CS / AVG / PD" flags={m.left.daStrength} limit={10} />
+                              <FlagList title="PEG · M1 / M2 · T/L · T/LL · Non DA Peg + DA Peg" flags={m.left.pegAllocation} limit={16} />
+                              <FlagList title="DA H/A · Home/Away" flags={m.left.daHomeAway} />
+                              <FlagList title="DA 1H/2H · 1st H / 2nd H" flags={m.left.daHalves} />
+                              <FlagList title="DA Colour · Colours" flags={m.left.daColours} />
+                              <FlagList title="DA Opposites · Opposites" flags={m.left.opposites} />
+                              <FlagList title="DA Strength · strength / suppress / CS / AVG / PD" flags={m.left.daStrength} limit={10} />
                               <FlagList title="Team strengths & team weaknesses" flags={m.left.teamStrengthWeakness} limit={24} />
                               <PracticalMap examples={m.left.practical} />
                               <Text style={styles.sideTitle}>Right · Strategy → register the Score</Text>
@@ -714,7 +718,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                               <FlagList title="FACTORS FOR LESS GOALS (8)" flags={m.right.lessGoalsFactors} limit={10} />
                               <FlagList title="Factors for MORE goals · Character mix" flags={m.right.characterMixFactors} limit={10} />
                               <FlagList title="More goals concoctions · Sc↑+Conc · Conc+Conc" flags={m.right.moreGoalsConcoctions} />
-                              <FlagList title="Concoctions · DA types · FT / 1H / 2H · top tier 60–100%" flags={m.right.concoctionDa} limit={10} />
+                              <FlagList title="Concoctions · DA H/A · DA 1H/2H · FT / 1H / 2H · top tier 60–100%" flags={m.right.concoctionDa} limit={10} />
                               <FlagList title="Scarcity agent · Peg high · less path" flags={m.right.scarcityAgent} limit={10} />
                               <FlagList
                                 title="Factor ledger · identify more vs less"
@@ -820,15 +824,15 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                           <StatGrid title="Conceding · Conc* · Conc% · Conc/m · Conc/F" rows={m.left.concedingHome} />
                           <StatGrid title="Conceding · Away" rows={m.left.concedingAway} />
                           <FlagList
-                            title="PEG · M1 / M2 · T/L · T/LL · Normal + DA (big→small)"
+                            title="PEG · M1 / M2 · T/L · T/LL · Non DA Peg + DA Peg"
                             flags={m.left.pegAllocation}
                             limit={16}
                           />
-                          <FlagList title="DA Tool · Home/Away" flags={m.left.daHomeAway} />
-                          <FlagList title="DA Tool · 1st H / 2nd H" flags={m.left.daHalves} />
-                          <FlagList title="DA Tool · Colours" flags={m.left.daColours} />
-                          <FlagList title="DA Tool · Opposites" flags={m.left.opposites} />
-                          <FlagList title="DA Tool · strength / suppress / CS / AVG / PD" flags={m.left.daStrength} limit={10} />
+                          <FlagList title="DA H/A · Home/Away" flags={m.left.daHomeAway} />
+                          <FlagList title="DA 1H/2H · 1st H / 2nd H" flags={m.left.daHalves} />
+                          <FlagList title="DA Colour · Colours" flags={m.left.daColours} />
+                          <FlagList title="DA Opposites · Opposites" flags={m.left.opposites} />
+                          <FlagList title="DA Strength · strength / suppress / CS / AVG / PD" flags={m.left.daStrength} limit={10} />
                           <FlagList title="Team strengths & team weaknesses" flags={m.left.teamStrengthWeakness} limit={24} />
                           <PracticalMap examples={m.left.practical} />
                         </View>
@@ -853,7 +857,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                           <FlagList title="FACTORS FOR LESS GOALS (8)" flags={m.right.lessGoalsFactors} limit={10} />
                           <FlagList title="Factors for MORE goals · Character mix" flags={m.right.characterMixFactors} limit={10} />
                           <FlagList title="More goals concoctions · Sc↑+Conc · Conc+Conc" flags={m.right.moreGoalsConcoctions} />
-                          <FlagList title="Concoctions · DA types · FT / 1H / 2H · top tier 60–100%" flags={m.right.concoctionDa} limit={10} />
+                          <FlagList title="Concoctions · DA H/A · DA 1H/2H · FT / 1H / 2H · top tier 60–100%" flags={m.right.concoctionDa} limit={10} />
                           <FlagList title="Scarcity agent · Peg high · less path" flags={m.right.scarcityAgent} limit={10} />
                           <FlagList
                             title="Factor ledger · identify more vs less"

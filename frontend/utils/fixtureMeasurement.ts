@@ -124,7 +124,7 @@ export const PEG_GROUPS: PegGroupDef[] = [
   pegFromStrong('league_prob', 1, 'League · prob', 'League / probability core', 'Strong I · 1·A (non-DA). Home/Away BTTS% clear the 65% floor.'),
   pegFromStrong('characters', 2, 'Characters', 'Characters favour BTTS', 'Strong II · 1·B (DA). Sc × Conc characters + BTTS mix / strategy letter.'),
   pegFromStrong('limiting', 3, 'Limiting', 'Limiting stats', 'Strong III · 2·A (non-DA). Sc↑ / Conc↑ support; Sc↓ / FTS↑ / CS↑ suppress.'),
-  pegFromStrong('da_power', 4, 'DA · tools', 'DA optimisation', 'Strong IV · 2·B (DA). Home/Away · 1H/2H dominance, opposites, colour lean.'),
+  pegFromStrong('da_power', 4, 'DA · tools', 'DA H/A · DA 1H/2H · DA Opposites · DA Colour', 'Strong IV · 2·B (DA). DA H/A · DA 1H/2H · DA Opposites · DA Colour lean.'),
   pegFromStrong('enhancer', 5, 'Enhancer', 'Strategy enhancer', 'Strong V · 1·C (non-DA). Overall BTTS, trigger, allowing, concoction.'),
   pegFromStrong('last5', 6, 'Last 5', 'Recent · last 5 / last game', 'Strong VI · 2·C (non-DA). Last-5 and last-game narrative support.'),
   pegFromStrong('half_relation', 7, '1H ↔ 2H', '1H / 2H relation', 'Strong VII · 3·A (non-DA). Half BTTS lean + half-dominance relation.'),
@@ -837,17 +837,32 @@ function readStat(
   return { key, label, value, leagueAvg: avg, side, raw };
 }
 
-function daFlagsFrom(rows: DominanceRow[], labelA: string, labelB: string, prefix: string): ToolFlag[] {
+/** DA type tags — always label which DA family is shown. */
+export type DaTypeTag = 'DA H/A' | 'DA 1H/2H' | 'DA Colour' | 'DA Opposites' | 'DA Peg' | 'DA Strength';
+
+function daFlagsFrom(
+  rows: DominanceRow[],
+  labelA: string,
+  labelB: string,
+  prefix: string,
+  daType: DaTypeTag,
+): ToolFlag[] {
   const interesting = rows.filter((r) => r.side === 'a' || r.side === 'b').slice(0, 6);
   if (!interesting.length) {
-    return [{ id: `${prefix}_none`, label: `${prefix} DA`, ok: false, detail: 'no Home/Away or half split on graded stats' }];
+    return [{
+      id: `${prefix}_none`,
+      label: `${daType} · none`,
+      ok: false,
+      detail: 'no Home/Away or half split on graded stats',
+    }];
   }
   return interesting.map((r) => {
     const winner = r.side === 'a' ? labelA : labelB;
     const band = differenceDaBand(r.measure);
+    const statName = r.statLabel || r.statKey || 'stat';
     return {
-      id: `${prefix}_${r.key}`,
-      label: `${r.label} · ${winner}`,
+      id: `${prefix}_${r.statKey}`,
+      label: `${daType} · ${statName} · ${winner}`,
       ok: band === 'da' || band === 'lean',
       detail: r.measure == null
         ? `${labelA} ${r.a ?? '—'} · ${labelB} ${r.b ?? '—'}`
@@ -858,22 +873,22 @@ function daFlagsFrom(rows: DominanceRow[], labelA: string, labelB: string, prefi
 
 function oppositeFlags(row: OppositeRow | undefined, who: string): ToolFlag[] {
   if (!row) {
-    return [{ id: `opp_${who}`, label: `${who} opposites`, ok: false, detail: 'no opposite row' }];
+    return [{ id: `opp_${who}`, label: `DA Opposites · ${who}`, ok: false, detail: 'no opposite row' }];
   }
   const flags: ToolFlag[] = [{
     id: `opp_trigger_${who}`,
-    label: `${who} trigger (Sc/m & Conc/m ≥ 1)`,
+    label: `DA Opposites · ${who} trigger (Sc/m & Conc/m ≥ 1)`,
     ok: row.trigger,
     detail: `Sc/m ${row.scAvg?.toFixed(2) ?? '—'} · Conc/m ${row.concAvg?.toFixed(2) ?? '—'}`,
   }];
   for (const p of row.pairs) {
     flags.push({
       id: `opp_${who}_${p.aLabel}`,
-      label: `${who} ${p.aLabel}↔${p.bLabel}`,
+      label: `DA Opposites · ${who} ${p.aLabel}↔${p.bLabel}`,
       ok: p.isDA || p.allocation === 'borderline',
       detail: p.difference == null
         ? 'n/a'
-        : `Δ${Math.round(p.difference)}% · ${p.allocation}${p.isDA ? ' · DA' : ''}`,
+        : `Δ${Math.round(p.difference)}% · ${p.allocation}${p.isDA ? ' · DA Opposites' : ''}`,
     });
   }
   return flags;
@@ -1017,7 +1032,13 @@ function allocationFlag(id: string, side: string, read: TeamAllocationRead): Too
       ? (read.da?.isDA === true || (read.da?.sign != null && read.da.sign !== '0'))
       : (read.m1Band === 'up' || read.m2Tier === 'Top tier')
   );
-  return { id, label: `${side} · ${read.scope} · ${read.kind} · ${read.statLabel}`, ok, detail: read.detail };
+  const kindTag = read.kind === 'DA' ? 'DA Peg' : 'Non DA Peg';
+  return {
+    id,
+    label: `${kindTag} · ${side} · ${read.scope} · ${read.statLabel}`,
+    ok,
+    detail: read.detail || '—',
+  };
 }
 
 function buildPegBoard(
@@ -1058,7 +1079,7 @@ function buildPegBoard(
   if (homeTl.da.da) {
     pegAllocation.push({
       id: 'peg_h_da_sign',
-      label: `Home DA sign · ${homeTl.da.da.sign} · ${homeTl.da.da.dominant}`,
+      label: `DA Peg · Home · ${homeTl.da.da.sign} · ${homeTl.da.da.dominant}`,
       ok: homeTl.da.da.sign !== '0',
       detail: homeTl.da.position
         ? `${homeTl.da.position} · |Δ| ${Math.round(homeTl.da.da.magnitude)}`
@@ -1068,7 +1089,7 @@ function buildPegBoard(
   if (awayTl.da.da) {
     pegAllocation.push({
       id: 'peg_a_da_sign',
-      label: `Away DA sign · ${awayTl.da.da.sign} · ${awayTl.da.da.dominant}`,
+      label: `DA Peg · Away · ${awayTl.da.da.sign} · ${awayTl.da.da.dominant}`,
       ok: awayTl.da.da.sign !== '0',
       detail: awayTl.da.position
         ? `${awayTl.da.position} · |Δ| ${Math.round(awayTl.da.da.magnitude)}`
@@ -1193,12 +1214,12 @@ function buildLeft(
   fillLeague(concedingAway, away.team);
 
   const daHomeAway = [
-    ...daFlagsFrom(buildHomeAwayDominance(stats, home.team), 'Home', 'Away', 'ha_home'),
-    ...daFlagsFrom(buildHomeAwayDominance(stats, away.team), 'Home', 'Away', 'ha_away'),
+    ...daFlagsFrom(buildHomeAwayDominance(stats, home.team), 'Home', 'Away', 'ha_home', 'DA H/A'),
+    ...daFlagsFrom(buildHomeAwayDominance(stats, away.team), 'Home', 'Away', 'ha_away', 'DA H/A'),
   ];
   const daHalves = [
-    ...daFlagsFrom(buildHalfDominance(stats, home.team), '1H', '2H', 'hf_home'),
-    ...daFlagsFrom(buildHalfDominance(stats, away.team), '1H', '2H', 'hf_away'),
+    ...daFlagsFrom(buildHalfDominance(stats, home.team), '1H', '2H', 'hf_home', 'DA 1H/2H'),
+    ...daFlagsFrom(buildHalfDominance(stats, away.team), '1H', '2H', 'hf_away', 'DA 1H/2H'),
   ];
 
   const oppHome = buildOppositeStats(stats, 'comp', 'home').find((r) => teamKey(r.team) === teamKey(home.team));
@@ -1208,19 +1229,19 @@ function buildLeft(
   const daColours: ToolFlag[] = [
     {
       id: 'da_col_home',
-      label: `Home · character colour · ${home.character?.colour ?? 'n/a'}`,
+      label: `DA Colour · Home · ${home.character?.colour ?? 'n/a'}`,
       ok: home.character?.colour === 'green' || home.character?.colour === 'middle',
       detail: home.character ? `#${home.character.n} · ${home.character.name}` : 'no character',
     },
     {
       id: 'da_col_away',
-      label: `Away · character colour · ${away.character?.colour ?? 'n/a'}`,
+      label: `DA Colour · Away · ${away.character?.colour ?? 'n/a'}`,
       ok: away.character?.colour === 'green' || away.character?.colour === 'middle',
       detail: away.character ? `#${away.character.n} · ${away.character.name}` : 'no character',
     },
     {
       id: 'da_col_mix',
-      label: 'Colours · mixing lean (not both red)',
+      label: 'DA Colour · mixing lean (not both red)',
       ok: !(home.character?.colour === 'red' && away.character?.colour === 'red'),
       detail: `${home.character?.colour ?? '—'} × ${away.character?.colour ?? '—'}`,
     },
@@ -1489,19 +1510,19 @@ function buildConcoctionDa(
   return [
     {
       id: 'cda_ft_ha',
-      label: 'DA · Full time · Home vs Away',
+      label: 'DA H/A · Full time · Home vs Away',
       ok: ft.ok || leftHa > 0,
       detail: `venue BTTS H ${fmtPct(home.venueBtts)} · A ${fmtPct(away.venueBtts)} · Δ${ft.gap == null ? '—' : Math.round(ft.gap)} (${ft.band})`,
     },
     {
       id: 'cda_1h_ha',
-      label: 'DA · 1st half · Home vs Away',
+      label: 'DA 1H/2H · 1st half · Home vs Away',
       ok: h1.ok || leftHf > 0,
       detail: `1H BTTS H ${fmtPct(home.htBtts)} · A ${fmtPct(away.htBtts)} · Δ${h1.gap == null ? '—' : Math.round(h1.gap)} (${h1.band})`,
     },
     {
       id: 'cda_2h_ha',
-      label: 'DA · 2nd half · Home vs Away',
+      label: 'DA 1H/2H · 2nd half · Home vs Away',
       ok: h2.ok || leftHf > 0,
       detail: `2H BTTS H ${fmtPct(home.h2Btts)} · A ${fmtPct(away.h2Btts)} · Δ${h2.gap == null ? '—' : Math.round(h2.gap)} (${h2.band})`,
     },
@@ -1785,13 +1806,13 @@ function buildDaStrength(home: SideSnapshot, away: SideSnapshot): ToolFlag[] {
   return [
     {
       id: 'das_ppg',
-      label: 'DA · PPG up or down · strength / weakness',
+      label: 'DA Strength · PPG up or down · strength / weakness',
       ok: ppgUp || ppgDown,
       detail: `PPG H ${fmtAvg(home.ppg)} · A ${fmtAvg(away.ppg)}`,
     },
     {
       id: 'das_stronger_suppress',
-      label: 'Stronger opponent · level of suppression',
+      label: 'DA Strength · stronger opponent · suppression',
       ok: stronger != null && (stronger.concLevel === 'down' || stronger.character?.n === 1 || stronger.character?.n === 2 || stronger.character?.n === 3),
       detail: stronger
         ? `${stronger.team} · ${stronger.character?.name ?? '—'} · Conc ${stronger.concLevel ?? '—'}`
@@ -1799,25 +1820,25 @@ function buildDaStrength(home: SideSnapshot, away: SideSnapshot): ToolFlag[] {
     },
     {
       id: 'das_cs_opp',
-      label: 'Clean sheet opponent · reduces',
+      label: 'DA Strength · clean sheet opponent · reduces',
       ok: csOpp,
       detail: weaker ? `${weaker.team} CS% ${fmtPct(weaker.csPct)}` : '—',
     },
     {
       id: 'das_cs_strong',
-      label: 'Clean sheet opponent + strong · suppress',
+      label: 'DA Strength · CS + strong · suppress',
       ok: csStrongSuppress,
       detail: stronger ? `${stronger.team} CS% ${fmtPct(stronger.csPct)} · Sc ${stronger.scLevel ?? '—'}` : '—',
     },
     {
       id: 'das_high_low_avg',
-      label: 'High AVG vs low AVG',
+      label: 'DA Strength · high AVG vs low AVG',
       ok: highVsLow,
       detail: `AVG H ${fmtAvg(home.avgGoals)} · A ${fmtAvg(away.avgGoals)}`,
     },
     {
       id: 'das_pd_fixture',
-      label: 'Power dynamics of fixture · compare with characters',
+      label: 'DA Strength · power dynamics · characters',
       ok: home.character != null && away.character != null && (home.ppg != null || away.ppg != null),
       detail: `chars #${home.character?.n ?? '—'}×#${away.character?.n ?? '—'} · PPG gap ${home.ppg != null && away.ppg != null ? Math.abs(home.ppg - away.ppg).toFixed(2) : '—'}`,
     },
@@ -2886,15 +2907,15 @@ function scoreDaPower(left: LeftToolsBoard, home: SideSnapshot, away: SideSnapsh
     const triggerOk = (home.scAvg ?? 0) >= 1 && (home.concAvg ?? 0) >= 1
       && (away.scAvg ?? 0) >= 1 && (away.concAvg ?? 0) >= 1;
     const hits: ComponentHit[] = [
-      { id: 'da_venue_gap', label: 'Venue BTTS gap (light DA)', share: 0.5, ok: (venueGap ?? 0) >= 15, detail: venueGap == null ? 'n/a' : `Δ${Math.round(venueGap)}%` },
-      { id: 'da_trigger', label: 'Both sides trigger', share: 0.5, ok: triggerOk, detail: 'Sc/m & Conc/m ≥ 1 both sides' },
+      { id: 'da_venue_gap', label: 'DA H/A · venue BTTS gap (light)', share: 0.5, ok: (venueGap ?? 0) >= 15, detail: venueGap == null ? 'n/a' : `Δ${Math.round(venueGap)}%` },
+      { id: 'da_trigger', label: 'DA Opposites · both sides trigger', share: 0.5, ok: triggerOk, detail: 'Sc/m & Conc/m ≥ 1 both sides' },
     ];
     return { groupId: 'da_power', weight, earned: earnFromHits(weight, hits), hits };
   }
   const hits: ComponentHit[] = [
-    { id: 'da_ha', label: 'Home/Away DA lean', share: 0.4, ok: ha > 0, detail: `${ha} flag(s)` },
-    { id: 'da_hf', label: '1H/2H DA lean', share: 0.3, ok: hf > 0, detail: `${hf} flag(s)` },
-    { id: 'da_opp', label: 'Opposite DA / trigger', share: 0.3, ok: op > 0, detail: `${op} flag(s)` },
+    { id: 'da_ha', label: 'DA H/A lean', share: 0.4, ok: ha > 0, detail: `${ha} flag(s)` },
+    { id: 'da_hf', label: 'DA 1H/2H lean', share: 0.3, ok: hf > 0, detail: `${hf} flag(s)` },
+    { id: 'da_opp', label: 'DA Opposites / trigger', share: 0.3, ok: op > 0, detail: `${op} flag(s)` },
   ];
   return { groupId: 'da_power', weight, earned: earnFromHits(weight, hits), hits };
 }

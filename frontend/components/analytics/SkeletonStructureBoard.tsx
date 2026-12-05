@@ -25,10 +25,10 @@ const LEFT_TOOLS = [
   'PPG · Sc/m · Conc/m · Sc% · Conc% · BTTS% · AVG · FTS · CS',
   'Scoring · 4 points · Sc/m · Sc% · Sc/F · Sc 1H↔2H (each = 1)',
   'Conceding · Conc* · Conc% · Conc/m · Conc/F',
-  'DA · Tool · Home/Away · 1H/2H · Colours · Opposites · strength/suppress',
+  'DA H/A · DA 1H/2H · DA Colour · DA Opposites · DA Strength',
   'Team strengths & weaknesses · PPG · Sc/Conc · CS · character · PD compare',
-  'PEG · M1 (60 up · 40 (M) · down) · M2 (thirds) · T/L · T/LL',
-  'Called stat · Non DA (M1/M2 · T/L · T/LL) + DA (+ dominant list)',
+  'PEG · M1 (60 up · 40 (M) · down) · M2 (thirds) · T/L · T/LL · Non DA Peg / DA Peg',
+  'Called stat · Non DA Peg (M1/M2 · T/L · T/LL) + DA Peg · H/A (+ dominant list)',
 ] as const;
 
 const RIGHT_STRATEGY = [
@@ -123,16 +123,18 @@ export default function SkeletonStructureBoard({ live, compact }: Props) {
           <Text style={styles.line}>M2 · divide table by 3 · Top tier · Middle tier · Bottom tier</Text>
           <Text style={styles.line}>T/L · one league · big→small · e.g. 6/16</Text>
           <Text style={styles.line}>T/LL · all active leagues one pot · Top/Bottom 200 strong/weak · e.g. 8/200</Text>
-          <Text style={styles.line}>DA · Home−Away · + Home dominant · − Away dominant · 0 not a DA · Home/Away dominant lists</Text>
+          <Text style={styles.line}>DA H/A · Home−Away · + Home dominant · − Away dominant · 0 not a DA · Home/Away dominant lists</Text>
+          <Text style={styles.line}>DA 1H/2H · 1H−2H · DA Colour · character · DA Opposites · pairs · DA Strength · PPG/CS/PD</Text>
+          <Text style={styles.line}>DA Peg · T/L · T/LL difference ranks (same sign rules as DA H/A)</Text>
 
           {pegReads ? (
             <View style={styles.liveBox}>
-              <Text style={styles.section}>Live allocation · BTTS% · Non DA / DA</Text>
+              <Text style={styles.section}>Live allocation · BTTS% · Non DA Peg / DA Peg · H/A</Text>
               {([
-                ['Home T/L Normal', pegReads.homeTl.normal],
-                ['Home T/L DA', pegReads.homeTl.da],
-                ['Away T/L Normal', pegReads.awayTl.normal],
-                ['Away T/L DA', pegReads.awayTl.da],
+                ['Home T/L · Non DA Peg', pegReads.homeTl.normal],
+                ['Home T/L · DA Peg · H/A', pegReads.homeTl.da],
+                ['Away T/L · Non DA Peg', pegReads.awayTl.normal],
+                ['Away T/L · DA Peg · H/A', pegReads.awayTl.da],
               ] as const).map(([label, read]) => (
                 <Text key={label} style={styles.line}>
                   {label} · {read.position ?? '—'}
@@ -160,11 +162,11 @@ export default function SkeletonStructureBoard({ live, compact }: Props) {
               )}
               {(live?.left.pegCallLines ?? []).map((board) => (
                 <View key={`sipho-${board.side}`}>
-                  <Text style={styles.section}>{board.side} · Non DA</Text>
+                  <Text style={styles.section}>{board.side} · Non DA Peg</Text>
                   {board.nonDa.map((line) => (
                     <Text key={line} style={styles.line}>{line}</Text>
                   ))}
-                  <Text style={styles.section}>{board.side} · DA</Text>
+                  <Text style={styles.section}>{board.side} · DA Peg · H/A</Text>
                   {board.da.map((line) => (
                     <Text key={line} style={styles.line}>{line}</Text>
                   ))}

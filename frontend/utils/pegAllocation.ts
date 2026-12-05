@@ -383,10 +383,10 @@ export function teamAllocationInLeague(
         dominantListLabel: domHit?.da.dominant ?? daHit.da.dominant,
         dominantPosition: domHit?.position ?? null,
         detail: domHit
-          ? `T/L DA · Home−Away ${daHit.da.sign}${Math.round(daHit.da.magnitude)} · ${daHit.da.dominant} · M2 ${daHit.m2Tier} · ${daHit.position} · list ${domHit.position}`
-          : `T/L DA · Home−Away ${daHit.da.sign}${Math.round(daHit.da.magnitude)} · ${daHit.da.dominant} · M2 ${daHit.m2Tier} · ${daHit.position}`,
+          ? `DA Peg · T/L · H/A ${daHit.da.sign}${Math.round(daHit.da.magnitude)} · ${daHit.da.dominant} · M2 ${daHit.m2Tier} · ${daHit.position} · list ${domHit.position}`
+          : `DA Peg · T/L · H/A ${daHit.da.sign}${Math.round(daHit.da.magnitude)} · ${daHit.da.dominant} · M2 ${daHit.m2Tier} · ${daHit.position}`,
       }
-    : emptyAllocation('M1', 'T/L', 'DA', statKey, statLabel, 'T/L DA · no difference');
+    : emptyAllocation('M1', 'T/L', 'DA', statKey, statLabel, 'DA Peg · T/L · no difference');
 
   return { normal, da };
 }
@@ -463,10 +463,10 @@ export function teamAllocationWorld(
           dominantListLabel: domHit?.da.dominant ?? daHit.da.dominant,
           dominantPosition: domHit?.position ?? null,
           detail: domHit
-            ? `T/LL DA · ${daHit.da.sign}${Math.round(daHit.da.magnitude)} · ${daHit.da.dominant} · ${daHit.position} · list ${domHit.position}`
-            : `T/LL DA · ${daHit.da.sign}${Math.round(daHit.da.magnitude)} · ${daHit.da.dominant} · ${daHit.position}`,
+            ? `DA Peg · T/LL · H/A ${daHit.da.sign}${Math.round(daHit.da.magnitude)} · ${daHit.da.dominant} · ${daHit.position} · list ${domHit.position}`
+            : `DA Peg · T/LL · H/A ${daHit.da.sign}${Math.round(daHit.da.magnitude)} · ${daHit.da.dominant} · ${daHit.position}`,
         }
-      : emptyAllocation('M1', 'T/LL', 'DA', statKey, statLabel, 'T/LL DA · no difference'),
+      : emptyAllocation('M1', 'T/LL', 'DA', statKey, statLabel, 'DA Peg · T/LL · no difference'),
   };
 }
 
@@ -589,36 +589,36 @@ export const PEG_PRACTICAL_EXAMPLES: PegPracticalExample[] = [
   {
     id: 'ha-normal',
     sector: 'Home/Away',
-    tool: 'Left Tools · Normal stats (T/L · T/LL) · M1 / M2',
+    tool: 'Left Tools · Non DA Peg (T/L · T/LL) · M1 / M2',
     strategy: 'Strategy enhanced · Peg Gr 1 League / probability',
     example: 'BTTS% Home vs Away tables ranked big→small. M1 up/(M)/down. M2 Top/Middle/Bottom tier. Position 6/16 (T/L) or 8/200 (T/LL).',
   },
   {
     id: 'ha-da',
     sector: 'Home/Away',
-    tool: 'DA optimisation · Home/Away',
-    strategy: 'Peg Gr 4 DA · limiting / allowing',
-    example: 'Home − Away = difference. + Home dominant · − Away dominant · 0 not a DA. Separate Home dominant list & Away dominant list.',
+    tool: 'DA H/A · Home/Away optimisation',
+    strategy: 'Peg Gr 4 · DA Peg · limiting / allowing',
+    example: 'DA H/A · Home − Away = difference. + Home dominant · − Away dominant · 0 not a DA. Separate Home dominant list & Away dominant list.',
   },
   {
     id: 'half',
     sector: '1st H / 2nd H',
-    tool: 'DA optimisation · 1st H / 2nd H',
+    tool: 'DA 1H/2H · half optimisation',
     strategy: 'Peg Gr 7 · 1H ↔ 2H relation · Rule 1 slots 3–6, 11–12',
-    example: 'Same M1/M2 + T/L allocation on 1H BTTS% / 2H BTTS%. Half DA uses 1H − 2H difference with the same sign rules.',
+    example: 'Same M1/M2 + T/L allocation on 1H BTTS% / 2H BTTS%. DA 1H/2H uses 1H − 2H difference with the same sign rules.',
   },
   {
     id: 'colours',
     sector: 'Colours',
-    tool: 'DA optimisation · Colours · Colour verification',
+    tool: 'DA Colour · colour verification',
     strategy: 'Character mixing · Concoction · register the Score',
-    example: 'Character colour (green/middle/red) verifies abundance vs scarcity. Strategy letter A–F sits on Colour verification.',
+    example: 'DA Colour · character colour (green/middle/red) verifies abundance vs scarcity. Strategy letter A–F sits on Colour verification.',
   },
   {
     id: 'opposites',
     sector: 'Opposites',
-    tool: 'DA optimisation · Opposites',
+    tool: 'DA Opposites · pair optimisation',
     strategy: 'trigger · allowing · Limiting stats',
-    example: 'SC%↔FTS% · Conc%↔CS%. Trigger Sc/m ≥ 1 & Conc/m ≥ 1. Long Δ = DA on the pair — feeds Peg enhancer / limiting.',
+    example: 'DA Opposites · SC%↔FTS% · Conc%↔CS%. Trigger Sc/m ≥ 1 & Conc/m ≥ 1. Long Δ = DA on the pair — feeds Peg enhancer / limiting.',
   },
 ];
