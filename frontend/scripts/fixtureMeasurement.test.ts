@@ -127,6 +127,10 @@ console.log('\nFT BTTS · full skeleton boards');
   check('T1/T2/concoction counting present', m.right.teamCounting.length === 3);
   check('scoring as characters present', m.right.scoringCharacters.length === 4);
   check('DA strength lives under Tools (left)', m.left.daStrength.length >= 5);
+  check('team strengths & weaknesses board', m.left.teamStrengthWeakness.length >= 10
+    && m.left.teamStrengthWeakness.some((f) => /STRENGTH/.test(f.label))
+    && m.left.teamStrengthWeakness.some((f) => /WEAKNESS/.test(f.label))
+    && m.left.teamStrengthWeakness.some((f) => /Compare/.test(f.label)));
   check('Peg importance I–VII', m.right.pegImportance.length === 7);
   check('holistic skeleton combines grades + factors', m.holistic.gradeMax > 0
     && (m.holistic.moreGoalsPossible + m.holistic.lessGoalsPossible) > 0

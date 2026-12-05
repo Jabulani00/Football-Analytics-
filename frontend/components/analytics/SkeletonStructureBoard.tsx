@@ -26,6 +26,7 @@ const LEFT_TOOLS = [
   'Scoring · 4 points · Sc/m · Sc% · Sc/F · Sc 1H↔2H (each = 1)',
   'Conceding · Conc* · Conc% · Conc/m · Conc/F',
   'DA · Tool · Home/Away · 1H/2H · Colours · Opposites · strength/suppress',
+  'Team strengths & weaknesses · PPG · Sc/Conc · CS · character · PD compare',
   'PEG · M1 (60 up · 40 (M) · down) · M2 (thirds) · T/L · T/LL',
   'Called stat · Non DA (M1/M2 · T/L · T/LL) + DA (+ dominant list)',
 ] as const;

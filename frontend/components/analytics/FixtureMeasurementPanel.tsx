@@ -695,6 +695,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                               <FlagList title="DA Tool · Colours" flags={m.left.daColours} />
                               <FlagList title="DA Tool · Opposites" flags={m.left.opposites} />
                               <FlagList title="DA Tool · strength / suppress / CS / AVG / PD" flags={m.left.daStrength} limit={10} />
+                              <FlagList title="Team strengths & team weaknesses" flags={m.left.teamStrengthWeakness} limit={24} />
                               <PracticalMap examples={m.left.practical} />
                               <Text style={styles.sideTitle}>Right · Strategy → register the Score</Text>
                               <View style={styles.registerBox}>
@@ -828,6 +829,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                           <FlagList title="DA Tool · Colours" flags={m.left.daColours} />
                           <FlagList title="DA Tool · Opposites" flags={m.left.opposites} />
                           <FlagList title="DA Tool · strength / suppress / CS / AVG / PD" flags={m.left.daStrength} limit={10} />
+                          <FlagList title="Team strengths & team weaknesses" flags={m.left.teamStrengthWeakness} limit={24} />
                           <PracticalMap examples={m.left.practical} />
                         </View>
                       ) : null}

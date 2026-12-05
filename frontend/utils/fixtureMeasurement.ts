@@ -402,6 +402,11 @@ export type LeftToolsBoard = {
    * Lives on Left Tools (not Strategy).
    */
   daStrength: ToolFlag[];
+  /**
+   * Team strengths & team weaknesses — both sides evaluated
+   * (PPG · Sc/Conc · CS/FTS · character · compare with PD).
+   */
+  teamStrengthWeakness: ToolFlag[];
   /** PEG · M1/M2 · T/L · T/LL · Normal + DA allocation lines. */
   pegAllocation: ToolFlag[];
   /** Home/Away · 1st H / 2nd H · Colours · Opposites — where they work. */
@@ -1223,6 +1228,7 @@ function buildLeft(
 
   const peg = buildPegBoard(stats, competition || 'League', home, away, worldBundles);
   const daStrength = buildDaStrength(home, away);
+  const teamStrengthWeakness = buildTeamStrengthWeakness(home, away);
 
   return {
     method: 'method1',
@@ -1237,6 +1243,7 @@ function buildLeft(
     daColours,
     opposites,
     daStrength,
+    teamStrengthWeakness,
     pegAllocation: peg.pegAllocation,
     practical: PEG_PRACTICAL_EXAMPLES,
     pegReads: peg.pegReads,
@@ -1813,6 +1820,152 @@ function buildDaStrength(home: SideSnapshot, away: SideSnapshot): ToolFlag[] {
       label: 'Power dynamics of fixture · compare with characters',
       ok: home.character != null && away.character != null && (home.ppg != null || away.ppg != null),
       detail: `chars #${home.character?.n ?? '—'}×#${away.character?.n ?? '—'} · PPG gap ${home.ppg != null && away.ppg != null ? Math.abs(home.ppg - away.ppg).toFixed(2) : '—'}`,
+    },
+  ];
+}
+
+/**
+ * Team strengths & team weaknesses — evaluate both sides.
+ * Strengths: PPG up · Sc↑ · CS high · strong character (#1–3) · venue lean.
+ * Weaknesses: PPG down · Sc↓ / FTS · Conc↑ · soft character · AVG contrast.
+ * Compare: which team is stronger (PPG vs character) · PD of fixture.
+ */
+function buildTeamStrengthWeakness(home: SideSnapshot, away: SideSnapshot): ToolFlag[] {
+  const sideFlags = (s: SideSnapshot, tag: 'Home' | 'Away'): ToolFlag[] => {
+    const prefix = tag === 'Home' ? 'h' : 'a';
+    const ppgUp = (s.ppg ?? 0) >= 1.5;
+    const ppgDown = s.ppg != null && s.ppg < 1.0;
+    const scUp = s.scLevel === 'up' || (s.scAvg ?? 0) >= 1.5;
+    const scDown = s.scLevel === 'down' || (s.ftsPct ?? 0) >= 40;
+    const concUp = s.concLevel === 'up' || (s.concPct ?? 0) >= 70;
+    const csStrong = (s.csPct ?? 0) >= 35;
+    const strongChar = s.character != null && (s.character.n === 1 || s.character.n === 2 || s.character.n === 3);
+    const softChar = s.character != null && (s.character.n === 7 || s.character.n === 8 || s.character.n === 9);
+    const venueLean = (s.venueBtts ?? 0) >= 60;
+    const venueSoft = (s.venueBtts ?? 100) < 45;
+
+    return [
+      {
+        id: `tsw_${prefix}_str_ppg`,
+        label: `${tag} STRENGTH · PPG up`,
+        ok: ppgUp,
+        detail: `PPG ${fmtAvg(s.ppg)}`,
+      },
+      {
+        id: `tsw_${prefix}_str_sc`,
+        label: `${tag} STRENGTH · Sc↑ / attack`,
+        ok: scUp,
+        detail: `Sc ${s.scLevel ?? '—'} ${fmtAvg(s.scAvg)} · Sc% ${fmtPct(s.scPct)}`,
+      },
+      {
+        id: `tsw_${prefix}_str_cs`,
+        label: `${tag} STRENGTH · CS / defensive floor`,
+        ok: csStrong && !concUp,
+        detail: `CS% ${fmtPct(s.csPct)} · Conc ${s.concLevel ?? '—'}`,
+      },
+      {
+        id: `tsw_${prefix}_str_char`,
+        label: `${tag} STRENGTH · character (#1–3)`,
+        ok: strongChar,
+        detail: s.character ? `#${s.character.n} ${s.character.name}` : 'no character',
+      },
+      {
+        id: `tsw_${prefix}_str_venue`,
+        label: `${tag} STRENGTH · venue lean`,
+        ok: venueLean,
+        detail: `venue BTTS ${fmtPct(s.venueBtts)}`,
+      },
+      {
+        id: `tsw_${prefix}_wk_ppg`,
+        label: `${tag} WEAKNESS · PPG down`,
+        ok: ppgDown,
+        detail: `PPG ${fmtAvg(s.ppg)}`,
+      },
+      {
+        id: `tsw_${prefix}_wk_sc`,
+        label: `${tag} WEAKNESS · Sc↓ / FTS`,
+        ok: scDown,
+        detail: `Sc ${s.scLevel ?? '—'} · FTS ${fmtPct(s.ftsPct)}`,
+      },
+      {
+        id: `tsw_${prefix}_wk_conc`,
+        label: `${tag} WEAKNESS · Conc↑ / open`,
+        ok: concUp,
+        detail: `Conc ${s.concLevel ?? '—'} ${fmtPct(s.concPct)} · CS ${fmtPct(s.csPct)}`,
+      },
+      {
+        id: `tsw_${prefix}_wk_char`,
+        label: `${tag} WEAKNESS · soft character`,
+        ok: softChar,
+        detail: s.character ? `#${s.character.n} ${s.character.name}` : 'no character',
+      },
+      {
+        id: `tsw_${prefix}_wk_venue`,
+        label: `${tag} WEAKNESS · venue soft`,
+        ok: venueSoft,
+        detail: `venue BTTS ${fmtPct(s.venueBtts)}`,
+      },
+    ];
+  };
+
+  const homeStrongerPpg = (home.ppg ?? 0) > (away.ppg ?? 0) + 0.15;
+  const awayStrongerPpg = (away.ppg ?? 0) > (home.ppg ?? 0) + 0.15;
+  const homeCharN = home.character?.n ?? 99;
+  const awayCharN = away.character?.n ?? 99;
+  const homeStrongerChar = home.character != null && away.character != null && homeCharN < awayCharN;
+  const awayStrongerChar = home.character != null && away.character != null && awayCharN < homeCharN;
+  const agree =
+    (homeStrongerPpg && homeStrongerChar) || (awayStrongerPpg && awayStrongerChar);
+  const clash =
+    (homeStrongerPpg && awayStrongerChar) || (awayStrongerPpg && homeStrongerChar);
+  const highVsLow = home.avgGoals != null && away.avgGoals != null
+    && Math.abs(home.avgGoals - away.avgGoals) >= 0.5;
+  const stronger = homeStrongerPpg ? home : awayStrongerPpg ? away : null;
+  const suppress = stronger != null
+    && (stronger.concLevel === 'down' || stronger.character?.n === 1 || stronger.character?.n === 2 || stronger.character?.n === 3);
+
+  return [
+    ...sideFlags(home, 'Home'),
+    ...sideFlags(away, 'Away'),
+    {
+      id: 'tsw_compare_ppg',
+      label: homeStrongerPpg
+        ? 'Compare · Home stronger by PPG'
+        : awayStrongerPpg
+          ? 'Compare · Away stronger by PPG'
+          : 'Compare · PPG level',
+      ok: homeStrongerPpg || awayStrongerPpg,
+      detail: `PPG H ${fmtAvg(home.ppg)} · A ${fmtAvg(away.ppg)}`,
+    },
+    {
+      id: 'tsw_compare_char',
+      label: 'Character on its own · which team is stronger',
+      ok: home.character != null && away.character != null,
+      detail: homeStrongerChar
+        ? `Home #${homeCharN} ahead of Away #${awayCharN}`
+        : awayStrongerChar
+          ? `Away #${awayCharN} ahead of Home #${homeCharN}`
+          : `chars #${home.character?.n ?? '—'} × #${away.character?.n ?? '—'}`,
+    },
+    {
+      id: 'tsw_compare_pd',
+      label: 'Compare with power dynamics · PPG vs character',
+      ok: agree || clash || (home.character != null && away.character != null),
+      detail: agree ? 'PPG & character agree' : clash ? 'PPG & character clash' : 'need both signals',
+    },
+    {
+      id: 'tsw_suppress',
+      label: 'Stronger team · level of suppression',
+      ok: suppress,
+      detail: stronger
+        ? `${stronger.team} · Conc ${stronger.concLevel ?? '—'} · ${stronger.character?.name ?? '—'}`
+        : 'no clear stronger side',
+    },
+    {
+      id: 'tsw_avg_contrast',
+      label: 'High AVG vs low AVG · fixture texture',
+      ok: highVsLow,
+      detail: `AVG H ${fmtAvg(home.avgGoals)} · A ${fmtAvg(away.avgGoals)}`,
     },
   ];
 }
@@ -2792,6 +2945,7 @@ function emptyLeft(): LeftToolsBoard {
     concedingHome: [], concedingAway: [],
     daHomeAway: [], daHalves: [], daColours: [], opposites: [],
     daStrength: [],
+    teamStrengthWeakness: [],
     pegAllocation: [],
     practical: [],
     pegReads: null,
@@ -2845,6 +2999,9 @@ export function measureFixture(input: MeasureFixtureInput): FixtureMeasurement {
     : emptyLeft();
   if (eligible && left.daStrength.length === 0) {
     left.daStrength = buildDaStrength(home, away);
+  }
+  if (eligible && left.teamStrengthWeakness.length === 0) {
+    left.teamStrengthWeakness = buildTeamStrengthWeakness(home, away);
   }
   const right = eligible
     ? buildRight(home, away, approach, letter, wantDetail ? left : null, input.odds)
