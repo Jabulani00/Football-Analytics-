@@ -249,6 +249,15 @@ eq('league_avg named League', exp.tables['league_avg_ft_overall'][0].team_name, 
 eq('league rate is pooled by games', exp.tables['league_avg_ft_overall'][0].sc_pct, 66.7);
 eq('league sample is the pooled team-games', (exp.tables['league_avg_ft_overall'][0] as any).sample_size, 6);
 
+// Slim Strategy path: same numeric stats, no games / signals (heap saver).
+const slim = buildStatsTables({ fixtures, season: '2025/2026', slim: true });
+const slimA = slim.tables['ordinary_ft_overall'].find((r) => r.team_name === 'A')!;
+eq('slim keeps sc_pct', slimA.sc_pct, A.sc_pct);
+eq('slim keeps btts_yes', slimA.btts_yes, A.btts_yes);
+eq('slim drops counted games', rowGames(slimA).length, 0);
+eq('slim drops _signal keys', slimA.sc_pct_signal == null || slimA.sc_pct_signal === undefined, true);
+eq('full build still attaches games', rowGames(A).length > 0, true);
+
 console.log(`\n${pass}/${pass + fail} checks passed`);
 if (fail === 0) {
   console.log('Sample row (ordinary_ft_overall / A):');

@@ -106,8 +106,10 @@ export default function AnalyticsHub({ onBack: _onBack }: AnalyticsHubProps) {
   const [showUpcoming, setShowUpcoming] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
   const panelY = useRef(0);
-  const needsPopularOdds = activeTab === 'strategies';
-  const live = useHollywoodPopularOdds(needsPopularOdds || activeTab === 'skeleton');
+  // Hollywood popular odds are heavy — only arm when Strategies or Hollywood tabs
+  // need them. Strategy Builder loads Odds Fusion on demand inside its own panel.
+  const needsPopularOdds = activeTab === 'strategies' || activeTab === 'hollywood';
+  const live = useHollywoodPopularOdds(needsPopularOdds);
   const slip = useAnalyticsBetSlip();
 
   return (
