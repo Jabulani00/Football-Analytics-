@@ -98,6 +98,10 @@ console.log('\nFT BTTS · full skeleton boards');
   check('left DA colours flags exist', m.left.daColours.length >= 2);
   check('left practical sectors cover Home/Away · halves · Colours · Opposites', m.left.practical.length === 5);
   check('pegReads T/L Normal present', !!m.left.pegReads?.homeTl.normal.position);
+  check('Sipho Non-DA/DA call lines next to called stat', m.left.pegCallLines.length === 2
+    && m.left.pegCallLines[0].nonDa.length === 3
+    && m.left.pegCallLines[0].da.length === 3
+    && m.left.pegCallLines[0].nonDa[1].includes('[T/L]'));
   check('detail:false skips heavy left board', measureFixture({
     homeName: 'Alpha', homeId: 1, awayName: 'Bravo', awayId: 2, stats: richStats, detail: false,
   }).left.pegAllocation.length === 0);

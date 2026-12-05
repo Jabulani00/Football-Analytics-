@@ -34,12 +34,14 @@ import {
 import { teamResultsFromFixtures, type TeamResult } from '@/utils/teamResults';
 import {
   PEG_PRACTICAL_EXAMPLES,
+  buildSiphoCallLines,
   callRelationFromRank,
   m1BandLabel,
   sliceLeagueStat,
   teamAllocationInLeague,
   teamAllocationWorld,
   type PegPracticalExample,
+  type SiphoCallLines,
   type TeamAllocationRead,
 } from '@/utils/pegAllocation';
 
@@ -411,6 +413,8 @@ export type LeftToolsBoard = {
     homeTll: { normal: TeamAllocationRead; da: TeamAllocationRead } | null;
     awayTll: { normal: TeamAllocationRead; da: TeamAllocationRead } | null;
   } | null;
+  /** Sipho Non-DA + DA call lines to show next to the called stat. */
+  pegCallLines: SiphoCallLines[];
 };
 
 export type FactorLedgerEntry = ToolFlag & {
@@ -1020,6 +1024,7 @@ function buildPegBoard(
 ): {
   pegAllocation: ToolFlag[];
   pegReads: NonNullable<LeftToolsBoard['pegReads']>;
+  pegCallLines: SiphoCallLines[];
 } {
   const statKey = 'btts_yes';
   const statLabel = 'BTTS%';
@@ -1097,9 +1102,15 @@ function buildPegBoard(
     }
   }
 
+  const pegCallLines: SiphoCallLines[] = [
+    buildSiphoCallLines('Home', homeTl, homeTll),
+    buildSiphoCallLines('Away', awayTl, awayTll),
+  ];
+
   return {
     pegAllocation,
     pegReads: { homeTl, awayTl, homeTll, awayTll },
+    pegCallLines,
   };
 }
 
@@ -1229,6 +1240,7 @@ function buildLeft(
     pegAllocation: peg.pegAllocation,
     practical: PEG_PRACTICAL_EXAMPLES,
     pegReads: peg.pegReads,
+    pegCallLines: peg.pegCallLines,
   };
 }
 
@@ -2783,6 +2795,7 @@ function emptyLeft(): LeftToolsBoard {
     pegAllocation: [],
     practical: [],
     pegReads: null,
+    pegCallLines: [],
   };
 }
 

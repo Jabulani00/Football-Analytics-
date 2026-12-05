@@ -27,6 +27,7 @@ const LEFT_TOOLS = [
   'Conceding · Conc* · Conc% · Conc/m · Conc/F',
   'DA · Tool · Home/Away · 1H/2H · Colours · Opposites · strength/suppress',
   'PEG · M1 (60 up · 40 (M) · down) · M2 (thirds) · T/L · T/LL',
+  'Called stat · Non DA (M1/M2 · T/L · T/LL) + DA (+ dominant list)',
 ] as const;
 
 const RIGHT_STRATEGY = [
@@ -125,7 +126,7 @@ export default function SkeletonStructureBoard({ live, compact }: Props) {
 
           {pegReads ? (
             <View style={styles.liveBox}>
-              <Text style={styles.section}>Live allocation · BTTS%</Text>
+              <Text style={styles.section}>Live allocation · BTTS% · Non DA / DA</Text>
               {([
                 ['Home T/L Normal', pegReads.homeTl.normal],
                 ['Home T/L DA', pegReads.homeTl.da],
@@ -137,6 +138,7 @@ export default function SkeletonStructureBoard({ live, compact }: Props) {
                   {read.m1Band ? ` · M1 ${read.m1Band} (${m1BandLabel(read.m1Band)})` : ''}
                   {read.m2Tier ? ` · M2 ${read.m2Tier}` : ''}
                   {read.da ? ` · ${read.da.sign} ${read.da.dominant}` : ''}
+                  {read.dominantPosition ? ` · list ${read.dominantPosition}` : ''}
                 </Text>
               ))}
               {pegReads.homeTll ? (
@@ -155,6 +157,18 @@ export default function SkeletonStructureBoard({ live, compact }: Props) {
               ) : (
                 <Text style={styles.muted}>T/LL fills when world bundles are loaded (open card in Measure).</Text>
               )}
+              {(live?.left.pegCallLines ?? []).map((board) => (
+                <View key={`sipho-${board.side}`}>
+                  <Text style={styles.section}>{board.side} · Non DA</Text>
+                  {board.nonDa.map((line) => (
+                    <Text key={line} style={styles.line}>{line}</Text>
+                  ))}
+                  <Text style={styles.section}>{board.side} · DA</Text>
+                  {board.da.map((line) => (
+                    <Text key={line} style={styles.line}>{line}</Text>
+                  ))}
+                </View>
+              ))}
             </View>
           ) : null}
 

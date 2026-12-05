@@ -268,13 +268,47 @@ export type TeamAllocationRead = {
   statLabel: string;
   /** Position in pot e.g. 6/16 */
   position: string | null;
+  rank: number | null;
+  total: number | null;
   m1Band: PegM1Band | null;
   m2Tier: PegTier | null;
   value: number | null;
   /** DA only */
   da: DaDiff | null;
+  /** DA · Home dominant / Away dominant list label. */
+  dominantListLabel: DaDominant | null;
+  /** DA · rank inside that dominant list e.g. 3/12 */
+  dominantPosition: string | null;
   detail: string;
 };
+
+function parsePosition(position: string | null | undefined): { rank: number | null; total: number | null } {
+  if (!position) return { rank: null, total: null };
+  const [a, b] = position.split('/');
+  const rank = Number(a);
+  const total = Number(b);
+  return {
+    rank: Number.isFinite(rank) ? rank : null,
+    total: Number.isFinite(total) ? total : null,
+  };
+}
+
+function emptyAllocation(
+  method: PegMethod,
+  scope: PegScope,
+  kind: PegStatKind,
+  statKey: string,
+  statLabel: string,
+  detail: string,
+): TeamAllocationRead {
+  return {
+    method, scope, kind, statKey, statLabel,
+    position: null, rank: null, total: null,
+    m1Band: null, m2Tier: null, value: null,
+    da: null, dominantListLabel: null, dominantPosition: null,
+    detail,
+  };
+}
 
 /**
  * Pick one team's Normal + DA allocation inside a league (T/L) for a % stat.
@@ -303,38 +337,56 @@ export function teamAllocationInLeague(
   const daHit = daPack.all.find((r) =>
     (byId && r.teamId === teamId) || r.team.trim().toLowerCase() === key,
   );
+  const matchDom = (r: DaRankedEntry) =>
+    (byId && r.teamId === teamId) || r.team.trim().toLowerCase() === key;
+  const domHit =
+    daPack.homeDominant.find(matchDom)
+    ?? daPack.awayDominant.find(matchDom)
+    ?? null;
 
-  const normal: TeamAllocationRead = {
-    method: 'M1',
-    scope: 'T/L',
-    kind: 'Normal',
-    statKey,
-    statLabel,
-    position: normalHit?.position ?? null,
-    m1Band: normalHit?.m1Band ?? null,
-    m2Tier: normalHit?.m2Tier ?? null,
-    value: normalHit?.value ?? null,
-    da: null,
-    detail: normalHit
-      ? `T/L Normal · M1 ${normalHit.m1Band} (${m1BandLabel(normalHit.m1Band)}) · M2 ${normalHit.m2Tier} · ${normalHit.position}`
-      : 'T/L Normal · no rank',
-  };
+  const normalPos = parsePosition(normalHit?.position);
+  const normal: TeamAllocationRead = normalHit
+    ? {
+        method: 'M1',
+        scope: 'T/L',
+        kind: 'Normal',
+        statKey,
+        statLabel,
+        position: normalHit.position,
+        rank: normalPos.rank,
+        total: normalPos.total,
+        m1Band: normalHit.m1Band,
+        m2Tier: normalHit.m2Tier,
+        value: normalHit.value,
+        da: null,
+        dominantListLabel: null,
+        dominantPosition: null,
+        detail: `T/L Normal · M1 ${normalHit.m1Band} (${m1BandLabel(normalHit.m1Band)}) · M2 ${normalHit.m2Tier} · ${normalHit.position}`,
+      }
+    : emptyAllocation('M1', 'T/L', 'Normal', statKey, statLabel, 'T/L Normal · no rank');
 
-  const da: TeamAllocationRead = {
-    method: 'M1',
-    scope: 'T/L',
-    kind: 'DA',
-    statKey,
-    statLabel,
-    position: daHit?.position ?? null,
-    m1Band: daHit?.m1Band ?? null,
-    m2Tier: daHit?.m2Tier ?? null,
-    value: daHit?.value ?? null,
-    da: daHit?.da ?? null,
-    detail: daHit
-      ? `T/L DA · Home−Away ${daHit.da.sign}${Math.round(daHit.da.magnitude)} · ${daHit.da.dominant} · M2 ${daHit.m2Tier} · ${daHit.position}`
-      : 'T/L DA · no difference',
-  };
+  const daPos = parsePosition(daHit?.position);
+  const da: TeamAllocationRead = daHit
+    ? {
+        method: 'M1',
+        scope: 'T/L',
+        kind: 'DA',
+        statKey,
+        statLabel,
+        position: daHit.position,
+        rank: daPos.rank,
+        total: daPos.total,
+        m1Band: daHit.m1Band,
+        m2Tier: daHit.m2Tier,
+        value: daHit.value,
+        da: daHit.da,
+        dominantListLabel: domHit?.da.dominant ?? daHit.da.dominant,
+        dominantPosition: domHit?.position ?? null,
+        detail: domHit
+          ? `T/L DA · Home−Away ${daHit.da.sign}${Math.round(daHit.da.magnitude)} · ${daHit.da.dominant} · M2 ${daHit.m2Tier} · ${daHit.position} · list ${domHit.position}`
+          : `T/L DA · Home−Away ${daHit.da.sign}${Math.round(daHit.da.magnitude)} · ${daHit.da.dominant} · M2 ${daHit.m2Tier} · ${daHit.position}`,
+      }
+    : emptyAllocation('M1', 'T/L', 'DA', statKey, statLabel, 'T/L DA · no difference');
 
   return { normal, da };
 }
@@ -365,38 +417,141 @@ export function teamAllocationWorld(
 
   const normalHit = normalRanks.find(match);
   const daHit = daPack.all.find(match);
+  const matchDom = (r: DaRankedEntry) => match(r);
+  const domHit =
+    daPack.homeDominant.find(matchDom)
+    ?? daPack.awayDominant.find(matchDom)
+    ?? null;
+
+  const normalPos = parsePosition(normalHit?.position);
+  const daPos = parsePosition(daHit?.position);
 
   return {
-    normal: {
-      method: 'M1',
-      scope: 'T/LL',
-      kind: 'Normal',
-      statKey,
-      statLabel,
-      position: normalHit?.position ?? null,
-      m1Band: normalHit?.m1Band ?? null,
-      m2Tier: normalHit?.m2Tier ?? null,
-      value: normalHit?.value ?? null,
-      da: null,
-      detail: normalHit
-        ? `T/LL Normal · M1 ${normalHit.m1Band} · M2 ${normalHit.m2Tier} · ${normalHit.position}`
-        : 'T/LL Normal · no rank',
-    },
-    da: {
-      method: 'M1',
-      scope: 'T/LL',
-      kind: 'DA',
-      statKey,
-      statLabel,
-      position: daHit?.position ?? null,
-      m1Band: daHit?.m1Band ?? null,
-      m2Tier: daHit?.m2Tier ?? null,
-      value: daHit?.value ?? null,
-      da: daHit?.da ?? null,
-      detail: daHit
-        ? `T/LL DA · ${daHit.da.sign}${Math.round(daHit.da.magnitude)} · ${daHit.da.dominant} · ${daHit.position}`
-        : 'T/LL DA · no difference',
-    },
+    normal: normalHit
+      ? {
+          method: 'M1',
+          scope: 'T/LL',
+          kind: 'Normal',
+          statKey,
+          statLabel,
+          position: normalHit.position,
+          rank: normalPos.rank,
+          total: normalPos.total,
+          m1Band: normalHit.m1Band,
+          m2Tier: normalHit.m2Tier,
+          value: normalHit.value,
+          da: null,
+          dominantListLabel: null,
+          dominantPosition: null,
+          detail: `T/LL Normal · M1 ${normalHit.m1Band} · M2 ${normalHit.m2Tier} · ${normalHit.position}`,
+        }
+      : emptyAllocation('M1', 'T/LL', 'Normal', statKey, statLabel, 'T/LL Normal · no rank'),
+    da: daHit
+      ? {
+          method: 'M1',
+          scope: 'T/LL',
+          kind: 'DA',
+          statKey,
+          statLabel,
+          position: daHit.position,
+          rank: daPos.rank,
+          total: daPos.total,
+          m1Band: daHit.m1Band,
+          m2Tier: daHit.m2Tier,
+          value: daHit.value,
+          da: daHit.da,
+          dominantListLabel: domHit?.da.dominant ?? daHit.da.dominant,
+          dominantPosition: domHit?.position ?? null,
+          detail: domHit
+            ? `T/LL DA · ${daHit.da.sign}${Math.round(daHit.da.magnitude)} · ${daHit.da.dominant} · ${daHit.position} · list ${domHit.position}`
+            : `T/LL DA · ${daHit.da.sign}${Math.round(daHit.da.magnitude)} · ${daHit.da.dominant} · ${daHit.position}`,
+        }
+      : emptyAllocation('M1', 'T/LL', 'DA', statKey, statLabel, 'T/LL DA · no difference'),
+  };
+}
+
+/* ----------------------------------------------------------------- Sipho call lines next to called stats */
+
+export type SiphoCallLines = {
+  side: 'Home' | 'Away';
+  statLabel: string;
+  /** Non DA · 1 M1/M2 · 2 T/L · 3 T/LL */
+  nonDa: [string, string, string];
+  /** DA · 1 M1/M2 · 2 T/L + dominant list · 3 T/LL + dominant list */
+  da: [string, string, string];
+};
+
+function m1m2Line(read: TeamAllocationRead): string {
+  const m1 = read.m1Band ? `M1 ${read.m1Band} (${m1BandLabel(read.m1Band)})` : 'M1 —';
+  const m2 = read.m2Tier ? `M2 ${read.m2Tier}` : 'M2 —';
+  return `1. ${m1} / ${m2}`;
+}
+
+function tlNonDaLine(read: TeamAllocationRead): string {
+  const tier = read.m2Tier ?? m1BandToTier(read.m1Band ?? 'down');
+  const pos = read.position ? `[${read.position}]` : '[—]';
+  return `2. [T/L] · ${tier} · ${pos}`;
+}
+
+function tllNonDaLine(read: TeamAllocationRead | null): string {
+  if (!read?.position) return '3. [T/LL] · top 200 · pending';
+  const tier = read.m2Tier ?? '—';
+  const topWord = read.total != null && read.total >= 200
+    ? 'top 200'
+    : (read.rank != null && read.total != null
+      ? (callRelationFromRank(read.rank, read.total) === 'strong call' ? 'top strong' : 'pot')
+      : 'pot');
+  return `3. [T/LL] · ${tier} · ${topWord} · [${read.position}]`;
+}
+
+function tlDaLine(read: TeamAllocationRead): string {
+  const tier = read.m2Tier ?? '—';
+  const pos = read.position ? `[${read.position}]` : '[—]';
+  const dom = read.dominantListLabel && read.dominantListLabel !== 'not a DA'
+    ? read.dominantListLabel
+    : 'dominant list';
+  const domPos = read.dominantPosition
+    ? `[${read.dominantPosition.split('/')[0]}/${dom} total]`
+    : `[—/${dom} total]`;
+  return `2. [T/L] · ${tier} · ${pos} · ${dom} list · ${domPos}`;
+}
+
+function tllDaLine(read: TeamAllocationRead | null): string {
+  if (!read?.position) return '3. [T/LL] · TOP tier · top 200 · pending';
+  const tier = read.m2Tier ?? 'TOP tier';
+  const topWord = read.total != null && read.total >= 200 ? 'top 200' : 'pot';
+  const dom = read.dominantListLabel && read.dominantListLabel !== 'not a DA'
+    ? read.dominantListLabel
+    : 'dominant list';
+  const domPos = read.dominantPosition
+    ? `[${read.dominantPosition.split('/')[0]}/${dom} total]`
+    : `[—/${dom} total]`;
+  return `3. [T/LL] · ${tier} · ${topWord} · [${read.position}] · ${dom} list · ${domPos}`;
+}
+
+/**
+ * Sipho Odds call board — Non DA + DA lines to show next to the called stat.
+ * Non DA: M1/M2 · T/L top tier [6/16] · T/LL top 200 [15/200]
+ * DA: same + Home/Away dominant list ranks.
+ */
+export function buildSiphoCallLines(
+  side: 'Home' | 'Away',
+  tl: { normal: TeamAllocationRead; da: TeamAllocationRead },
+  tll: { normal: TeamAllocationRead; da: TeamAllocationRead } | null,
+): SiphoCallLines {
+  return {
+    side,
+    statLabel: tl.normal.statLabel,
+    nonDa: [
+      m1m2Line(tl.normal),
+      tlNonDaLine(tl.normal),
+      tllNonDaLine(tll?.normal ?? null),
+    ],
+    da: [
+      m1m2Line(tl.da.m1Band || tl.da.m2Tier ? tl.da : tl.normal),
+      tlDaLine(tl.da),
+      tllDaLine(tll?.da ?? null),
+    ],
   };
 }
 

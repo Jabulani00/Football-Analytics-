@@ -6,6 +6,7 @@ import {
   PEG_PRACTICAL_EXAMPLES,
   allocateDaRanks,
   allocateNormalRanks,
+  buildSiphoCallLines,
   callRelationFromRank,
   daStrict,
   m1BandOf,
@@ -114,7 +115,14 @@ console.log('\nT/L team allocation from export');
   check('T/L Normal position 1/3', normal.position === '1/3' && normal.scope === 'T/L' && normal.kind === 'Normal');
   check('T/L Normal M1 up', normal.m1Band === 'up');
   check('T/L DA has + Home dominant', da.da?.sign === '+' && da.da.dominant === 'Home dominant');
+  check('DA dominant list position set', da.dominantListLabel === 'Home dominant' && !!da.dominantPosition);
   check('detail keeps T/L · M1 · M2 wording', /T\/L Normal · M1 up/.test(normal.detail) && /M2/.test(normal.detail));
+
+  const sipho = buildSiphoCallLines('Home', { normal, da }, null);
+  check('Non DA line 1 is M1/M2', /^1\. M1 /.test(sipho.nonDa[0]) && /M2 /.test(sipho.nonDa[0]));
+  check('Non DA line 2 is T/L with position', sipho.nonDa[1].includes('[T/L]') && sipho.nonDa[1].includes('[1/3]'));
+  check('Non DA line 3 T/LL pending without world', sipho.nonDa[2].includes('[T/LL]') && /pending/.test(sipho.nonDa[2]));
+  check('DA line 2 names dominant list', sipho.da[1].includes('[T/L]') && /Home dominant list/.test(sipho.da[1]));
 }
 
 console.log('\nT/LL one pot');

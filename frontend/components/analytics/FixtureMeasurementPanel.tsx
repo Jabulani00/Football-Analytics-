@@ -37,7 +37,7 @@ import {
   type ToolFlag,
   type VerdictTier,
 } from '@/utils/fixtureMeasurement';
-import type { PegPracticalExample } from '@/utils/pegAllocation';
+import type { PegPracticalExample, SiphoCallLines } from '@/utils/pegAllocation';
 import { fonts, layout, spacing, theme } from '@/styles/theme';
 
 const ALL = 'all';
@@ -143,6 +143,29 @@ function StatGrid({ title, rows }: { title: string; rows: StatRead[] }) {
           </View>
         ))}
       </View>
+    </View>
+  );
+}
+
+/** Sipho Odds · Non DA + DA lines next to the called stat (BTTS%). */
+function SiphoCallBoard({ lines }: { lines: SiphoCallLines[] }) {
+  if (!lines.length) return null;
+  return (
+    <View style={styles.block}>
+      <Text style={styles.blockTitle}>Called stat · BTTS% · Non DA / DA (next to the call)</Text>
+      {lines.map((board) => (
+        <View key={board.side} style={styles.siphoCard}>
+          <Text style={styles.siphoSide}>{board.side} · {board.statLabel}</Text>
+          <Text style={styles.siphoHead}>Non DA</Text>
+          {board.nonDa.map((line) => (
+            <Text key={`${board.side}-n-${line}`} style={styles.siphoLine}>{line}</Text>
+          ))}
+          <Text style={styles.siphoHead}>DA</Text>
+          {board.da.map((line) => (
+            <Text key={`${board.side}-d-${line}`} style={styles.siphoLine}>{line}</Text>
+          ))}
+        </View>
+      ))}
     </View>
   );
 }
@@ -660,6 +683,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                               <Text style={styles.sideTitle}>Left · Tools (M 1 / M 2) · Above/below the league Avg stats</Text>
                               <StatGrid title={`Home Team · ${r.homeName}`} rows={m.left.homeStats} />
                               <StatGrid title={`Away Team · ${r.awayName}`} rows={m.left.awayStats} />
+                              <SiphoCallBoard lines={m.left.pegCallLines} />
                               <ScoringBoard m={m} />
                               <StatGrid title="Scoring · Sc* · Sc% · Sc/m · Sc/F" rows={m.left.scoringHome} />
                               <StatGrid title="Scoring · Away" rows={m.left.scoringAway} />
@@ -789,6 +813,7 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
                           <ScoringBoard m={m} />
                           <StatGrid title={`Home Team · ${r.homeName}`} rows={m.left.homeStats} />
                           <StatGrid title={`Away Team · ${r.awayName}`} rows={m.left.awayStats} />
+                          <SiphoCallBoard lines={m.left.pegCallLines} />
                           <StatGrid title="Scoring · Sc* · Sc% · Sc/m · Sc/F" rows={m.left.scoringHome} />
                           <StatGrid title="Scoring · Away" rows={m.left.scoringAway} />
                           <StatGrid title="Conceding · Conc* · Conc% · Conc/m · Conc/F" rows={m.left.concedingHome} />
@@ -993,6 +1018,13 @@ const styles = StyleSheet.create({
   },
   keyLabel: { fontFamily: fonts.bodySemiBold, fontSize: 9, color: theme.textMuted, textTransform: 'uppercase' },
   keyValue: { fontFamily: fonts.bodySemiBold, fontSize: 13, color: theme.textPrimary },
+  siphoCard: {
+    borderWidth: 1, borderColor: theme.border, borderRadius: layout.borderRadius,
+    padding: spacing.sm, gap: 2, backgroundColor: theme.surfaceHover, marginTop: 4,
+  },
+  siphoSide: { fontFamily: fonts.bodySemiBold, fontSize: 12, color: theme.textPrimary, marginBottom: 2 },
+  siphoHead: { fontFamily: fonts.bodySemiBold, fontSize: 11, color: theme.accentBlue, marginTop: 4 },
+  siphoLine: { fontFamily: fonts.body, fontSize: 11, color: theme.textPrimary, lineHeight: 15 },
   whyOne: { fontFamily: fonts.body, fontSize: 11, color: theme.accentGreen, lineHeight: 15 },
   watchOne: { fontFamily: fonts.body, fontSize: 11, color: theme.accentOrange, lineHeight: 15 },
   tapHint: { fontFamily: fonts.body, fontSize: 10, color: theme.textFaint },
