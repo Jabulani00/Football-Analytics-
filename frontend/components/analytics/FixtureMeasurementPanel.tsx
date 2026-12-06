@@ -41,15 +41,18 @@ import type { PegPracticalExample, SiphoCallLines } from '@/utils/pegAllocation'
 import { fonts, layout, spacing, theme } from '@/styles/theme';
 
 const ALL = 'all';
-const MEASURE_FIXTURE_CAP = 60;
 /** Cap world pot for T/LL — keeps detail open from OOM. */
 const MEASURE_WORLD_CAP = 8;
 
 type Props = {
+  /** Exact fixtures from the active strategy Fixtures list — Measure does not add or drop. */
   fixtures: Fixture[];
   bundles: LeagueBundle[];
   loading?: boolean;
   narrow?: boolean;
+  /** When true, fixtures come from Strategy Builder — no independent scan / league trim. */
+  strategyBound?: boolean;
+  strategyFixtureCount?: number;
 };
 
 /** Open-card sections — labels match the skeleton sheet. */
@@ -270,7 +273,14 @@ function KeyReads({ m }: { m: FixtureMeasurement }) {
   );
 }
 
-export default function FixtureMeasurementPanel({ fixtures, bundles, loading, narrow }: Props) {
+export default function FixtureMeasurementPanel({
+  fixtures,
+  bundles,
+  loading,
+  narrow,
+  strategyBound = false,
+  strategyFixtureCount,
+}: Props) {
   const [market, setMarket] = useState<MeasurementMarket>('ft_btts');
   const [approach, setApproach] = useState<GoalsApproach>('up');
   const [pointMode, setPointMode] = useState<PointMode>('system');
@@ -279,7 +289,8 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
   const [manualFactors, setManualFactors] = useState<FactorWeights>(() => systemFactorWeights());
   const [sort, setSort] = useState<MeasureSort>('probability');
   const [league, setLeague] = useState(ALL);
-  const [eligibleOnly, setEligibleOnly] = useState(true);
+  // Strategy-bound Measure never drops fixtures from the strategy list (gate badges still show).
+  const [eligibleOnly, setEligibleOnly] = useState(false);
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<DetailTab>('skeleton');
   const [showWeights, setShowWeights] = useState(false);
@@ -299,11 +310,8 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
 
   const rows = useMemo(() => {
     const out: MeasureListItem<Fixture>[] = [];
-    let seen = 0;
     for (const fx of fixtures) {
       if (fx.home.id == null || fx.away.id == null) continue;
-      if (seen >= MEASURE_FIXTURE_CAP) break;
-      seen += 1;
       const bundle = bundleByComp.get(fx.competition.name);
       const measurement = measureFixture({
         homeName: fx.home.name,
@@ -365,10 +373,12 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
 
   const filtered = useMemo(() => {
     let list = rows;
+    // Strategy-bound: keep the strategy fixture set intact (no league / eligibility trim).
+    if (strategyBound) return list;
     if (league !== ALL) list = list.filter((r) => r.competition === league);
     if (eligibleOnly) list = list.filter((r) => r.measurement.eligible);
     return list;
-  }, [rows, league, eligibleOnly]);
+  }, [rows, league, eligibleOnly, strategyBound]);
 
   const summary = useMemo(() => {
     let strong = 0;
@@ -424,7 +434,10 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
   return (
     <View style={styles.wrap}>
       <Text style={styles.hint}>
-        Measure · Skeleton live board · Full-time Rule 1 · Peg Roman I–VII (I = 7 … VII = 1). Scoring 4 points · Left Tools (M1/M2) · Right Strategy · register the Score.
+        {strategyBound
+          ? `Measure · strategy fixtures only · ${strategyFixtureCount ?? fixtures.length} on this strategy (same Fixtures list — no extras added or removed). `
+          : 'Measure · '}
+        Skeleton live board · Full-time Rule 1 · Peg Roman I–VII (I = 7 … VII = 1). Scoring 4 points · Left Tools (M1/M2) · Right Strategy · register the Score.
         Gate: Overall MP ≥ 8 · Home MP ≥ 4 · Away MP ≥ 4 · BTTS% floor {BTTS_PROB_FLOOR}. Tap a fixture — Skeleton tab shows every section.
       </Text>
 
@@ -449,13 +462,15 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
           onChange={(v) => { setSort(v as MeasureSort); setPage(1); }}
           style={narrow ? styles.full : styles.flex}
         />
-        <FilterDropdown
-          label="League"
-          value={league}
-          options={leagueOptions}
-          onChange={(v) => { setLeague(v); setPage(1); }}
-          style={narrow ? styles.full : styles.flex}
-        />
+        {strategyBound ? null : (
+          <FilterDropdown
+            label="League"
+            value={league}
+            options={leagueOptions}
+            onChange={(v) => { setLeague(v); setPage(1); }}
+            style={narrow ? styles.full : styles.flex}
+          />
+        )}
       </View>
 
       <View style={styles.modeRow}>
@@ -467,16 +482,24 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
             </Pressable>
           );
         })}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ selected: eligibleOnly }}
-          onPress={() => { setEligibleOnly((x) => !x); setPage(1); }}
-          style={[styles.modeBtn, eligibleOnly && styles.modeBtnOn]}
-        >
-          <Text style={[styles.modeBtnText, eligibleOnly && styles.modeBtnTextOn]}>
-            {eligibleOnly ? 'Eligible only' : 'Show gated'}
-          </Text>
-        </Pressable>
+        {strategyBound ? (
+          <View style={[styles.modeBtn, styles.modeBtnOn]}>
+            <Text style={[styles.modeBtnText, styles.modeBtnTextOn]}>
+              All strategy fixtures
+            </Text>
+          </View>
+        ) : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ selected: eligibleOnly }}
+            onPress={() => { setEligibleOnly((x) => !x); setPage(1); }}
+            style={[styles.modeBtn, eligibleOnly && styles.modeBtnOn]}
+          >
+            <Text style={[styles.modeBtnText, eligibleOnly && styles.modeBtnTextOn]}>
+              {eligibleOnly ? 'Eligible only' : 'Show gated'}
+            </Text>
+          </Pressable>
+        )}
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ selected: showWeights }}
@@ -599,9 +622,11 @@ export default function FixtureMeasurementPanel({ fixtures, bundles, loading, na
       ) : filtered.length === 0 ? (
         <Text style={styles.empty}>
           {rows.length === 0
-            ? 'No upcoming fixtures in the scan set yet.'
+            ? (strategyBound
+              ? 'No fixtures on this strategy yet. Create or load a strategy, open Fixtures, then Measure those fixtures.'
+              : 'No upcoming fixtures to measure yet.')
             : eligibleOnly
-              ? 'No eligible fixtures (Overall MP ≥ 8 · Home MP ≥ 4 · Away MP ≥ 4). Turn off Eligible only to inspect gated rows.'
+              ? 'No eligible fixtures (Overall MP ≥ 8 · Home MP ≥ 4 · Away MP ≥ 4). Turn off Eligible only to inspect gated rows — strategy fixtures stay on the list.'
               : 'No fixtures match this league filter.'}
         </Text>
       ) : (

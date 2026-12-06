@@ -349,16 +349,14 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
   // reads the league exports, the last-results explorer reads season fixtures.
   const singleNeedsExport = callMode === 'single' && singleMode === 'stat';
   const singleNeedsFixtures = callMode === 'single' && singleMode === 'results';
-  // Measure mode scores upcoming fixtures from league exports for a small capped
-  // set of leagues. Season fixtures are skipped here — they OOM the tab when
-  // rebuilt for every league; last-game/hunger use last5 tables instead.
-  const measureNeedsExport = callMode === 'measure';
-  const measureNeedsFixtures = false;
+  // Measure is not a standalone scan — it only scores fixtures already on the
+  // active strategy (create / load / Fixtures view). Exports follow strategy
+  // conditions like Peg; season fixtures stay off Measure to avoid OOM.
   // A child strategy also needs the PARENT's data, to compute the parent's teams.
   const parentConfig = childOfId ? saved.find((s) => s.id === childOfId)?.config : undefined;
   const parentNeedsExport = parentConfig ? needsExport(parentConfig.conditions) : false;
   const parentNeedsFixtures = parentConfig ? (needsFixtures(parentConfig.conditions) || parentConfig.conditions.some((c) => c.dimensionId === 'grading1' && !c.methodId.startsWith('pd:'))) : false;
-  const wantExport = singleNeedsExport || measureNeedsExport || parentNeedsExport || (conditions.length > 0 && needsExport(conditions));
+  const wantExport = singleNeedsExport || parentNeedsExport || (conditions.length > 0 && needsExport(conditions));
   const teamsNeedFixtures = conditions.length > 0 && needsFixtures(conditions);
   // The grading RFS overlay reads season fixtures; bounded to the capped leagues to limit load.
   const rfsNeedsFixtures = conditions.some((c) => c.dimensionId === 'grading1' && !c.methodId.startsWith('pd:'));
@@ -378,10 +376,8 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
 
   // Fixtures mode builds season stats only for the most active ongoing leagues
   // that actually have upcoming fixtures — bounding the API load (Teams-mode
-  // fixtures conditions still cover every league). Measure uses a tighter cap
-  // so the probability checker cannot OOM the tab.
+  // fixtures conditions still cover every league).
   const FIXTURE_LEAGUE_CAP = 24;
-  const MEASURE_LEAGUE_CAP = 8;
   const fixtureCompIds = useMemo(() => {
     const live = new Set(liveLeagues.map((l) => l.id));
     const counts = new Map<number, number>();
@@ -390,22 +386,18 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
       counts.set(fx.competition.id, (counts.get(fx.competition.id) ?? 0) + 1);
     }
     const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
-    const cap = measureNeedsExport ? MEASURE_LEAGUE_CAP : FIXTURE_LEAGUE_CAP;
-    return new Set(ranked.slice(0, cap).map(([id]) => id));
-  }, [liveLeagues, up.fixtures, measureNeedsExport]);
+    return new Set(ranked.slice(0, FIXTURE_LEAGUE_CAP).map(([id]) => id));
+  }, [liveLeagues, up.fixtures]);
   // Bound new season data requests in Fixtures mode. The results can also use
   // cached queries from leagues the Builder has already loaded.
   const needFixturesFor = (compId: number) => {
-    if (measureNeedsFixtures) return fixtureCompIds.has(compId);
     return resultMode === 'teams'
       ? (teamsNeedFixtures || ((wantBacktest || rfsNeedsFixtures || singleNeedsFixtures || parentNeedsFixtures) && fixtureCompIds.has(compId)))
       : ((teamsNeedFixtures || rfsNeedsFixtures) && fixtureCompIds.has(compId));
   };
-  // Measure mode pulls exports only for the measure-capped leagues.
   const needExportFor = useCallback((compId: number) => {
-    if (measureNeedsExport) return fixtureCompIds.has(compId);
     return resultMode === 'teams' ? wantExport : wantExport && fixtureCompIds.has(compId);
-  }, [measureNeedsExport, fixtureCompIds, resultMode, wantExport]);
+  }, [fixtureCompIds, resultMode, wantExport]);
   const needTimingFor = useCallback(
     (compId: number) => timingNeeded && fixtureCompIds.has(compId),
     [timingNeeded, fixtureCompIds],
@@ -414,7 +406,7 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
     (compId: number) => needFixturesFor(compId),
     // needFixturesFor closes over mode flags — list them explicitly
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [measureNeedsFixtures, resultMode, teamsNeedFixtures, wantBacktest, rfsNeedsFixtures, singleNeedsFixtures, parentNeedsFixtures, fixtureCompIds],
+    [resultMode, teamsNeedFixtures, wantBacktest, rfsNeedsFixtures, singleNeedsFixtures, parentNeedsFixtures, fixtureCompIds],
   );
 
   const leagueNeed = useCallback((comp: LiveCompetition): LeagueDataNeed => ({
@@ -548,12 +540,14 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
   );
 
   // ---- fixtures mode: per-condition side targeting (home-team vs away-team attributes) ----
+  // Measure reuses this same set — probability only scores strategy fixtures.
+  const strategyFixturesActive = resultMode === 'fixtures' || callMode === 'measure';
   const membership = useMemo(
-    () => (resultMode === 'fixtures' && conditions.length ? conditionMembership(bundles, conditions) : null),
-    [resultMode, bundles, conditions],
+    () => (strategyFixturesActive && conditions.length ? conditionMembership(bundles, conditions) : null),
+    [strategyFixturesActive, bundles, conditions],
   );
   const fixtureRows = useMemo(() => {
-    if (resultMode !== 'fixtures' || !conditions.length || !membership) return [] as FxRow[];
+    if (!strategyFixturesActive || !conditions.length || !membership) return [] as FxRow[];
     const leagueById = new Map(liveLeagues.map((l) => [l.id, l]));
     const rows: FxRow[] = [];
     for (const fx of up.fixtures) {
@@ -570,7 +564,7 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
       a.fx.kickoffUnix - b.fx.kickoffUnix,
     );
     return rows;
-  }, [resultMode, up.fixtures, liveLeagues, membership, conditions, logic]);
+  }, [strategyFixturesActive, up.fixtures, liveLeagues, membership, conditions, logic]);
 
   // ---- result filters ----
   const [fLeague, setFLeague] = useState(ALL);
@@ -611,6 +605,9 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
   const fxSafe = Math.min(page, fxPages);
   const fxStart = (fxSafe - 1) * PAGE_SIZE;
   const fxVisible = fxFiltered.slice(fxStart, fxStart + PAGE_SIZE);
+  // Measure scores exactly the fixtures showing on the strategy — no extras, no drops.
+  const measureFixtures = useMemo(() => fxFiltered.map((r) => r.fx), [fxFiltered]);
+  const measureCanOpen = conditions.some((c) => !c.methodId.startsWith('pd:'));
 
   const leagueOptions = useMemo(() => {
     const names = resultMode === 'fixtures' ? fixtureRows.map((r) => r.fx.competition.name) : results.map((r) => r.competition);
@@ -622,9 +619,16 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
   const onSingleConfig = useCallback((s: SingleState) => setSingle(s), []);
   const switchCall = (m: CallMode) => {
     if (m === callMode) return;
-    // Measure is a self-contained view — keep the user's rules intact when
-    // flipping to it and back.
-    if (m === 'measure' || callMode === 'measure') {
+    // Measure sits on the strategy fixture list — need rules first, keep them
+    // intact when flipping to Measure and back, and force Fixtures so the same
+    // qualifiers feed the probability board.
+    if (m === 'measure') {
+      if (!conditions.some((c) => !c.methodId.startsWith('pd:'))) return;
+      setResultMode('fixtures');
+      setCallMode('measure');
+      return;
+    }
+    if (callMode === 'measure') {
       setCallMode(m);
       return;
     }
@@ -807,7 +811,7 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
       </View>
 
       {/* Skeleton map — always visible so every Strategy call keeps the sheet structure in sight.
-          Open Measure · probability and tap a fixture for the live-filled board. */}
+          Load/create a strategy → Fixtures, then Measure · probability on those fixtures. */}
       <SkeletonStructureBoard compact />
 
       {/* League scope — what the builder is calling: active leagues (upcoming
@@ -835,7 +839,16 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
         })}
       </View>
       <View style={styles.callRow}>
-        <Pressable accessibilityRole="button" accessibilityState={{ selected: callMode === 'measure' }} onPress={() => switchCall('measure')} style={[styles.callBtn, callMode === 'measure' && styles.callBtnOn]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ selected: callMode === 'measure', disabled: !measureCanOpen }}
+          accessibilityLabel={measureCanOpen
+            ? 'Measure probability on strategy fixtures'
+            : 'Measure locked — create or load a strategy with fixtures first'}
+          disabled={!measureCanOpen}
+          onPress={() => switchCall('measure')}
+          style={[styles.callBtn, callMode === 'measure' && styles.callBtnOn, !measureCanOpen && styles.saveConfirmDisabled]}
+        >
           <Text style={[styles.callBtnText, callMode === 'measure' && styles.callBtnTextOn]}>Measure · probability</Text>
         </Pressable>
       </View>
@@ -851,12 +864,12 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
       </View>
       <Text style={styles.callHint}>
         {callMode === 'measure'
-          ? 'Measure — Skeleton live board for upcoming fixtures. Full-time Rule 1 · Left Tools (M1/M2) · Right Strategy · register the Score · Peg. Does not change Peg / Single listing.'
+          ? `Measure — scores only the ${measureFixtures.length} fixture${measureFixtures.length === 1 ? '' : 's'} showing on this strategy (same Fixtures list). Does not add or drop fixtures · does not change Peg / Single listing.`
           : callMode === 'peg'
-          ? 'Peg — the graded strategy: combine several rules (AND / OR) on the combined-list grades. Open a qualifying team to see its last 5 · 8 · 10 · 15 · 20 results and how it did on the stat.'
+          ? `Peg — the graded strategy: combine several rules (AND / OR) on the combined-list grades. Open a qualifying team to see its last 5 · 8 · 10 · 15 · 20 results and how it did on the stat.${measureCanOpen ? '' : ' Measure · probability unlocks after you create or load rules, then use Fixtures.'}`
           : callMode === 'combo'
-            ? 'Combo — one strategy mixing both: add Peg (graded) rules and Single (numbers) rules, combined with AND / OR. Power dynamics opens from the Power Dynamics category inside a Peg rule.'
-            : 'Single — one call by the numbers: a stat ranked highest → lowest, or filter teams by their last-game results.'}
+            ? `Combo — one strategy mixing both: add Peg (graded) rules and Single (numbers) rules, combined with AND / OR. Power dynamics opens from the Power Dynamics category inside a Peg rule.${measureCanOpen ? '' : ' Measure · probability unlocks after you create or load rules, then use Fixtures.'}`
+            : 'Single — one call by the numbers: a stat ranked highest → lowest, or filter teams by their last-game results. Measure · probability needs a Peg or Combo strategy with Fixtures.'}
       </Text>
       {childOfId ? (
         <View style={styles.childBanner}>
@@ -867,10 +880,12 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
 
       {callMode === 'measure' ? (
         <FixtureMeasurementPanel
-          fixtures={up.fixtures.filter((fx) => fixtureCompIds.has(fx.competition.id))}
+          fixtures={measureFixtures}
           bundles={bundles.filter((b) => b.stats)}
           loading={up.loading || queued.fetching}
           narrow={narrow}
+          strategyBound
+          strategyFixtureCount={measureFixtures.length}
         />
       ) : callMode === 'peg' ? (
         <>
