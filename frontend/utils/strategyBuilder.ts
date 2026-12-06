@@ -21,6 +21,7 @@ import {
 } from '@/utils/statsGrading';
 import { statStreaksFor, type StatStreaks } from '@/utils/fixtureRfs';
 import { filterScope, teamResultsFromFixtures, type TeamResult } from '@/utils/teamResults';
+import { formatStrategyValue, powerRuleTotals } from '@/utils/powerDynamicValueStrategy';
 import { buildMethod2Grid } from '@/utils/statsGradingMethod2';
 import { OPPOSITE_PAIRS, buildOppositeStats, type OppositeScope } from '@/utils/oppositeStats';
 import {
@@ -1268,11 +1269,11 @@ export function getDimension(id: string): Dimension | undefined {
   return DIMENSIONS.find((d) => d.id === id);
 }
 /** Which prepared data a set of conditions needs — drives conditional fetching. */
-export function needsFixtures(conditions: { dimensionId: string }[]): boolean {
-  return conditions.some((c) => getDimension(c.dimensionId)?.source === 'fixtures');
+export function needsFixtures(conditions: { dimensionId: string; methodId?: string }[]): boolean {
+  return conditions.some((c) => !c.methodId?.startsWith('pd:') && getDimension(c.dimensionId)?.source === 'fixtures');
 }
-export function needsExport(conditions: { dimensionId: string }[]): boolean {
-  return conditions.some((c) => getDimension(c.dimensionId)?.source === 'export');
+export function needsExport(conditions: { dimensionId: string; methodId?: string }[]): boolean {
+  return conditions.some((c) => !c.methodId?.startsWith('pd:') && getDimension(c.dimensionId)?.source === 'export');
 }
 
 /* ----------------------------------------------------------------- orchestration */
@@ -1325,6 +1326,13 @@ export type StrategyLogic = 'and' | 'or';
 
 /** Readable one-line label for a condition in the app's existing terminology. */
 export function conditionLabel(cond: Condition): string {
+  if (cond.methodId.startsWith('pd:')) {
+    const mark = cond.options.mark === 'tick' ? ' · true' : cond.options.mark === 'wrong' ? ' · opposite' : '';
+    const sidePart = cond.side && cond.side !== 'either' ? `${fixtureSideLabel(cond.side)} · ` : '';
+    const detail = [cond.options.sectorName, cond.options.optionLabel, cond.options.inOptionLabel].filter(Boolean).join(' · ');
+    const value = cond.options.value?.trim() ? ` · ${cond.options.value.trim()}` : '';
+    return `${cond.not ? 'NOT · ' : ''}${sidePart}${periodLabel(cond.period)} → Power dynamics → ${detail || cond.methodId}${mark}${value}`;
+  }
   const dim = getDimension(cond.dimensionId);
   if (!dim) return '—';
   const methodList = dim.methodsFor ? dim.methodsFor(cond.period, cond.options) : dim.methods(cond.period);
@@ -1361,6 +1369,8 @@ export type SavedStrategyConfig = {
   /** When this is a child strategy, the id of the parent whose qualifying teams it
    *  refines (the child is shown only for teams the parent already surfaced). */
   parentId?: string | null;
+  /** Power-dynamics in-options this Combo also has to call. */
+  powerAspectIds?: string[];
 };
 
 export type SavedStrategy = {
@@ -1387,10 +1397,14 @@ export function describeStrategy(cfg: SavedStrategyConfig): string {
     : 'No conditions yet';
   const kind = cfg.kind === 'single' ? 'Single · ' : cfg.kind === 'combo' ? 'Combo · ' : '';
   const child = cfg.parentId ? 'Child strategy · ' : '';
+  const powerRows = cfg.conditions.filter((condition) => condition.methodId.startsWith('pd:'));
+  const powerCount = powerRows.length;
+  const powerTotal = powerRuleTotals(powerRows.map((condition) => ({ sectorName: condition.options.sectorName ?? '', value: condition.options.value ?? '' }))).total;
+  const power = powerCount ? ` Includes ${powerCount} power-dynamics option${powerCount === 1 ? '' : 's'}. Power dynamics total ${formatStrategyValue(powerTotal)}.` : '';
   if (cfg.resultMode === 'fixtures') {
-    return `${child}${kind}Fixtures · grade qualification. ${body}`;
+    return `${child}${kind}Fixtures · grade qualification. ${body}${power}`;
   }
-  return `${child}${kind}Qualifying teams. ${body}`;
+  return `${child}${kind}Qualifying teams. ${body}${power}`;
 }
 
 /** The parts of the panel's live state that make up a saved strategy. */
@@ -1401,6 +1415,7 @@ export function buildStrategyConfig(s: SavedStrategyConfig): SavedStrategyConfig
     resultMode: s.resultMode,
     kind: s.kind,
     parentId: s.parentId ?? null,
+    powerAspectIds: s.powerAspectIds ? [...s.powerAspectIds] : undefined,
   };
 }
 
@@ -1430,12 +1445,15 @@ function notEval(cond: Condition, info: { team: string; teamId: number | null; c
 }
 
 export function evaluateStrategy(bundles: LeagueBundle[], conditions: Condition[], logic: StrategyLogic): StrategyResult[] {
-  if (!conditions.length) return [];
+  // Power-dynamics rules are stored with the strategy. They do not call fixtures
+  // or filter teams; the other rules do that.
+  const scoring = conditions.filter((condition) => !condition.methodId.startsWith('pd:'));
+  if (!scoring.length) return [];
   // Per condition: a membership set of globalKeys and the eval that proves it.
   const condSet = new Map<string, Set<string>>();
   const condEval = new Map<string, Map<string, TeamEval>>();
   const universe = new Map<string, { team: string; teamId: number | null; competition: string }>();
-  for (const cond of conditions) {
+  for (const cond of scoring) {
     const dim = getDimension(cond.dimensionId);
     const set = new Set<string>();
     const em = new Map<string, TeamEval>();
@@ -1456,11 +1474,11 @@ export function evaluateStrategy(bundles: LeagueBundle[], conditions: Condition[
   // condition matches a team in that universe that its set does not contain.
   const results: StrategyResult[] = [];
   for (const [key, info] of universe) {
-    const matched = conditions.filter((c) => {
+    const matched = scoring.filter((c) => {
       const inSet = condSet.get(c.id)!.has(key);
       return c.not ? !inSet : inSet;
     });
-    const ok = logic === 'and' ? matched.length === conditions.length : matched.length >= 1;
+    const ok = logic === 'and' ? matched.length === scoring.length : matched.length >= 1;
     if (!ok) continue;
     const evals = matched.map((c) => (c.not ? notEval(c, info, c.period) : condEval.get(c.id)!.get(key)!));
     const ranks = evals.map((e) => e.rank).filter((r): r is number => r != null);
@@ -1743,7 +1761,8 @@ export function evaluateFixtureSides(
   home: FixtureTeam,
   away: FixtureTeam,
 ): FixtureSideResult | null {
-  if (!conditions.length) return null;
+  const scoring = conditions.filter((condition) => !condition.methodId.startsWith('pd:'));
+  if (!scoring.length) return null;
   const hKey = `${competition}::${teamKeyOf({ teamId: home.id, team: home.name })}`;
   const aKey = `${competition}::${teamKeyOf({ teamId: away.id, team: away.name })}`;
   const hInfo = { team: home.name, teamId: home.id, competition };
@@ -1751,7 +1770,7 @@ export function evaluateFixtureSides(
   const homeEvals: TeamEval[] = [];
   const awayEvals: TeamEval[] = [];
   let matched = 0;
-  for (const c of conditions) {
+  for (const c of scoring) {
     const m = membership.get(c.id);
     if (!m) continue;
     const inH = c.not ? !m.set.has(hKey) : m.set.has(hKey);
@@ -1763,7 +1782,7 @@ export function evaluateFixtureSides(
     if (takeAway) awayEvals.push(c.not ? notEval(c, aInfo, c.period) : m.evalByKey.get(aKey)!);
     if (side === 'home' ? inH : side === 'away' ? inA : inH || inA) matched += 1;
   }
-  const ok = logic === 'and' ? matched === conditions.length : matched >= 1;
+  const ok = logic === 'and' ? matched === scoring.length : matched >= 1;
   if (!ok) return null;
   const all = [...homeEvals, ...awayEvals];
   const color = strongestColor(all.map((e) => e.color));

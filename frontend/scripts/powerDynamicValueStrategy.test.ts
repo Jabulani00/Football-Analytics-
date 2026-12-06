@@ -6,6 +6,7 @@ import {
   addPowerEntry,
   createPowerStrategy,
   parseStrategyNumber,
+  powerRuleTotals,
   powerStrategySectors,
   powerStrategyTotal,
   readPowerStrategies,
@@ -49,6 +50,13 @@ check('removing one value leaves the other', removePowerEntry(second, second.ent
 const raw = JSON.stringify([second, { id: 1 }, { id: 'x', name: 'Bad', entries: [{ id: 'e' }] }]);
 const read = readPowerStrategies(raw);
 check('saved strategies reload and broken rows are dropped', read.length === 1 && read[0].entries.length === 2);
+
+const ruled = powerRuleTotals([
+  { sectorName: 'Baseline', value: '4' },
+  { sectorName: 'Baseline', value: '1,5' },
+  { sectorName: 'Form', value: '' },
+]);
+check('strategy rules total each sector and every sector together', ruled.total === 5.5 && ruled.sectors[0].total === 5.5 && ruled.sectors[1].total === 0 && ruled.sectors[1].sectorName === 'Form');
 
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

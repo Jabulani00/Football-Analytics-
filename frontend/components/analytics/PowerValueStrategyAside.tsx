@@ -28,7 +28,7 @@ export default function PowerValueStrategyAside({
         <Text style={styles.title}>{active?.name ?? 'Power strategy'}</Text>
         <Text style={styles.totalValue}>{formatStrategyValue(total)}</Text>
       </View>
-      <Text style={styles.note}>Ticks call fixtures. These numbers are added together into one total. Kept in this browser.</Text>
+      <Text style={styles.note}>These numbers are added together into one total. Kept in this browser.</Text>
       {strategies.length === 0 ? (
         <Text style={styles.empty}>No strategy yet. Type a number next to an in-option.</Text>
       ) : (

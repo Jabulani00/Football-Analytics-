@@ -67,23 +67,57 @@ function toggleId(current: string[], id: string): string[] {
   return current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
 }
 
+export type PowerRuleValueDraft = {
+  rowKey: string;
+  aspectId: string;
+  sectorId: string;
+  sectorName: string;
+  optionId: string;
+  optionLabel: string;
+  inOptionLabel: string;
+  mark: string;
+  value: string;
+};
+
 export default function PowerDynamicCallSearch({
   heading = true,
   source = 'sectors',
   strategies = [],
   onSaveValue,
   onCreateStrategy,
+  values = {},
+  onRuleValue,
+  aspectIds: aspectIdsProp,
+  onAspectIdsChange,
+  calling = true,
 }: {
   heading?: boolean;
   source?: 'sectors' | 'calculations';
   strategies?: PowerValueStrategy[];
   onSaveValue?: (strategyId: string, draft: PowerStrategyDraft) => void;
   onCreateStrategy?: (name: string, draft: PowerStrategyDraft) => void;
+  /** Saved numbers for the current strategy, keyed by in-option row. */
+  values?: Record<string, string>;
+  /** Writes the number onto the selected in-option rule. */
+  onRuleValue?: (draft: PowerRuleValueDraft) => void;
+  aspectIds?: string[];
+  onAspectIdsChange?: (ids: string[]) => void;
+  /** When false, ticks only record the option and in-option. No fixture is called. */
+  calling?: boolean;
 }) {
   const calls = useMemo<PowerDynamicCallDef[]>(() => [...POWER_DYNAMIC_CALLS, CALCULATION_CALL], []);
   const [tabId, setTabId] = useState(source === 'calculations' ? 'calculations' : '');
   const [functionId, setFunctionId] = useState('');
-  const [aspectIds, setAspectIds] = useState<string[]>([]);
+  const [innerAspectIds, setInnerAspectIds] = useState<string[]>([]);
+  const aspectIds = aspectIdsProp ?? innerAspectIds;
+  const aspectIdsRef = useRef(aspectIds);
+  aspectIdsRef.current = aspectIds;
+  const setAspectIds = (update: string[] | ((current: string[]) => string[])) => {
+    const next = typeof update === 'function' ? update(aspectIdsRef.current) : update;
+    aspectIdsRef.current = next;
+    if (onAspectIdsChange) onAspectIdsChange(next);
+    else setInnerAspectIds(next);
+  };
   const [openHit, setOpenHit] = useState<PowerDynamicHit | null>(null);
   const [query, setQuery] = useState('');
   const [valueDrafts, setValueDrafts] = useState<Record<string, string>>({});
@@ -92,6 +126,7 @@ export default function PowerDynamicCallSearch({
   const [pending, setPending] = useState<PowerStrategyDraft | null>(null);
   const [newName, setNewName] = useState('');
   const captureValues = onSaveValue != null || onCreateStrategy != null;
+  const showValues = captureValues || onRuleValue != null;
   const [dateKey, setDateKey] = useState(todayKey);
   const [openSectorId, setOpenSectorId] = useState<string | null>(null);
   const library = useSyncExternalStore(
@@ -168,9 +203,9 @@ export default function PowerDynamicCallSearch({
     setAspectIds((current) => current.filter((id) => id !== aspectId));
   };
   const rankedHits = useMemo(() => {
-    if (library.phase !== 'ready' || aspectIds.length === 0) return [];
+    if (!calling || library.phase !== 'ready' || aspectIds.length === 0) return [];
     return scorePowerDynamicLibrary(aspectIds, dateKey).filter((hit) => hit.percent > 0);
-  }, [library.phase, library.revision, selectionKey, dateKey, aspectIds]);
+  }, [calling, library.phase, library.revision, selectionKey, dateKey, aspectIds]);
   const needle = query.trim().toLowerCase();
   const visibleGroups = groups
     .map((group) => ({
@@ -180,6 +215,32 @@ export default function PowerDynamicCallSearch({
     .filter((group) => group.rows.length > 0);
   const inOptionCount = groups.reduce((sum, group) => sum + group.rows.length, 0);
   const hasMarks = groups.some((group) => group.rows.some((row) => row.tickId));
+  const commitRuleValue = (row: InRow, optionId: string, optionLabel: string, text: string) => {
+    if (!onRuleValue || !call) return;
+    const trimmed = text.trim();
+    const parsed = trimmed === '' ? null : parseStrategyNumber(trimmed);
+    const nextDrafts = { ...valueDraftsRef.current };
+    delete nextDrafts[row.key];
+    valueDraftsRef.current = nextDrafts;
+    setValueDrafts(nextDrafts);
+    if (trimmed !== '' && parsed == null) return;
+    const selected = aspectIdsRef.current;
+    const tickOn = row.tickId != null && selected.includes(row.tickId);
+    const wrongOn = row.wrongId != null && selected.includes(row.wrongId);
+    const aspectId = tickOn ? row.tickId : wrongOn ? row.wrongId : row.plainId ?? row.tickId ?? row.key;
+    const mark = tickOn ? 'tick' : wrongOn ? 'wrong' : row.plainId ? '' : 'tick';
+    onRuleValue({
+      rowKey: row.key,
+      aspectId: aspectId ?? row.key,
+      sectorId: call.id,
+      sectorName: call.name,
+      optionId,
+      optionLabel,
+      inOptionLabel: row.label,
+      mark,
+      value: parsed == null ? '' : String(parsed),
+    });
+  };
   const offerValue = (row: InRow, optionId: string, optionLabel: string, text: string) => {
     if (!captureValues || !call) return;
     const value = parseStrategyNumber(text);
@@ -209,7 +270,7 @@ export default function PowerDynamicCallSearch({
   return (
     <View>
       {heading ? <Text style={styles.title}>Call</Text> : null}
-      {library.phase === 'loading' ? (
+      {calling && library.phase === 'loading' ? (
         <View style={styles.progress}>
           <ActivityIndicator color={theme.accentGreen} />
           <Text style={styles.progressText}>
@@ -220,21 +281,21 @@ export default function PowerDynamicCallSearch({
                 : 'Preparing leagues. This stays in the browser when it finishes.'}
           </Text>
         </View>
-      ) : library.phase === 'error' ? (
+      ) : calling && library.phase === 'error' ? (
         <Pressable onPress={() => { retryPowerDynamicLibrary(); startPowerDynamicLibrary(); }}>
           <Text style={styles.error}>{library.error} Tap to try again.</Text>
         </Pressable>
-      ) : (
+      ) : calling ? (
         <Text style={styles.readyNote}>
           {library.stored
             ? 'Leagues are saved in this browser. A refresh opens this copy and does not load them again.'
             : 'Leagues are ready for this visit. This browser could not keep a copy, so a refresh loads them again.'}
         </Text>
-      )}
+      ) : null}
 
       <View>
         <>
-          <SectorIntro title="Sector" note="Open a sector, or open the calculations. Every ticked in-option stays in the one strategy." />
+          <SectorIntro title="Sector" note={calling ? 'Open a sector, or open the calculations. Every ticked in-option stays in the one strategy.' : 'Open a sector, or open the calculations. A selected in-option is added as a rule.'} />
           <Pressable
             onPress={() => {
               setTabId('calculations');
@@ -257,7 +318,7 @@ export default function PowerDynamicCallSearch({
           />
         </>
 
-        {selectionGroups.length > 0 ? (
+        {calling && selectionGroups.length > 0 ? (
           <View style={styles.tracker}>
             <Text style={styles.trackerTitle}>Selected</Text>
             <View style={styles.sectorTabs}>
@@ -360,7 +421,9 @@ export default function PowerDynamicCallSearch({
             />
             <SectorIntro
               title={tabId === 'calculations' ? `Call · ${inOptionCount}` : `In-option · ${inOptionCount}`}
-              note={`${hasMarks ? 'A tick means the call holds. A cross means the same call does not. ' : ''}Select any number, from any sector or the calculations. A fixture is called only when every selected in-option holds.${aspectIds.length > 0 ? ` ${aspectIds.length} selected.` : ''}`}
+              note={calling
+                ? `${hasMarks ? 'A tick means the call holds. A cross means the same call does not. ' : ''}Select any number, from any sector or the calculations. A fixture is called only when every selected in-option holds.${aspectIds.length > 0 ? ` ${aspectIds.length} selected.` : ''}`
+                : `${hasMarks ? 'A tick adds this in-option as a rule. A cross adds the opposite as a rule. ' : 'Selecting an in-option adds it as a rule. '}${showValues ? 'The number is kept with that sector and in-option, then added into the sector total. ' : ''}It is kept with the other rules.${aspectIds.length > 0 ? ` ${aspectIds.length} added.` : ''}`}
             />
             {inOptionCount > 8 ? (
               <TextInput
@@ -379,7 +442,7 @@ export default function PowerDynamicCallSearch({
                     <View style={styles.sectionBar}>
                       <Text style={styles.kindOption}>Option</Text>
                       <Text style={styles.section}>{group.item.label}</Text>
-                      {captureValues ? <View style={styles.valueSpacer} /> : null}
+                      {showValues ? <View style={styles.valueSpacer} /> : null}
                       {group.rows.some((row) => row.tickId) ? (
                         <View style={styles.marks}>
                           <Text style={styles.markHead}>True</Text>
@@ -391,16 +454,26 @@ export default function PowerDynamicCallSearch({
                       const plainOn = row.plainId != null && aspectIds.includes(row.plainId);
                       const tickOn = row.tickId != null && aspectIds.includes(row.tickId);
                       const wrongOn = row.wrongId != null && aspectIds.includes(row.wrongId);
-                      const valueField = captureValues ? (
+                      const valueField = showValues ? (
                         <TextInput
-                          value={valueDrafts[row.key] ?? ''}
+                          value={valueDrafts[row.key] ?? values[row.key] ?? ''}
                           onChangeText={(text) => {
                             const next = { ...valueDraftsRef.current, [row.key]: text.replace(/[^\d.,-]/g, '') };
                             valueDraftsRef.current = next;
                             setValueDrafts(next);
                           }}
-                          onBlur={() => offerValue(row, group.item.id, group.item.label, valueDraftsRef.current[row.key] ?? '')}
-                          onSubmitEditing={() => offerValue(row, group.item.id, group.item.label, valueDraftsRef.current[row.key] ?? '')}
+                          onBlur={() => {
+                            const text = valueDraftsRef.current[row.key];
+                            if (text == null) return;
+                            if (onRuleValue) commitRuleValue(row, group.item.id, group.item.label, text);
+                            else offerValue(row, group.item.id, group.item.label, text);
+                          }}
+                          onSubmitEditing={() => {
+                            const text = valueDraftsRef.current[row.key];
+                            if (text == null) return;
+                            if (onRuleValue) commitRuleValue(row, group.item.id, group.item.label, text);
+                            else offerValue(row, group.item.id, group.item.label, text);
+                          }}
                           keyboardType="numeric"
                           placeholder="Value"
                           placeholderTextColor={theme.textFaint}
@@ -454,7 +527,7 @@ export default function PowerDynamicCallSearch({
         )}
       </View>
 
-      {selected.length > 0 ? (
+      {calling && selected.length > 0 ? (
         <View style={styles.stage}>
           <SectorIntro
             title="Day"
@@ -468,11 +541,11 @@ export default function PowerDynamicCallSearch({
         </View>
       ) : null}
 
-      {library.phase !== 'ready' && selected.length > 0 ? (
+      {calling && library.phase !== 'ready' && selected.length > 0 ? (
         <Text style={styles.readyNote}>This selection is kept. Results show when the leagues are ready.</Text>
       ) : null}
 
-      {library.phase === 'ready' && selected.length > 0 ? (
+      {calling && library.phase === 'ready' && selected.length > 0 ? (
         <View style={styles.list}>
           <Text style={styles.count}>
             {rankedHits.length} fixture{rankedHits.length === 1 ? '' : 's'}

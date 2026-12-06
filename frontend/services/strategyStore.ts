@@ -35,10 +35,17 @@ export type BuilderStrategyRow = {
 
 /** Map a DB row to the app's SavedStrategy (recomputing the auto description). */
 export function rowToSaved(row: BuilderStrategyRow): SavedStrategy {
+  const raw = row.config;
   const config: SavedStrategyConfig = {
-    conditions: Array.isArray(row.config?.conditions) ? row.config.conditions : [],
-    logic: row.config?.logic === 'or' ? 'or' : 'and',
-    resultMode: row.config?.resultMode === 'fixtures' ? 'fixtures' : 'teams',
+    conditions: Array.isArray(raw?.conditions) ? raw.conditions : [],
+    logic: raw?.logic === 'or' ? 'or' : 'and',
+    resultMode: raw?.resultMode === 'fixtures' ? 'fixtures' : 'teams',
+    kind: raw?.kind === 'single' || raw?.kind === 'combo' || raw?.kind === 'peg' ? raw.kind : undefined,
+    parentId: raw?.parentId ?? null,
+    period: raw?.period,
+    powerAspectIds: Array.isArray(raw?.powerAspectIds)
+      ? raw.powerAspectIds.filter((id): id is string => typeof id === 'string')
+      : undefined,
   };
   return {
     id: row.id,

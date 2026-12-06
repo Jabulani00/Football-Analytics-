@@ -165,6 +165,29 @@ export function powerStrategyTotal(strategy: PowerValueStrategy): number {
   return strategy.entries.reduce((sum, entry) => addValues(sum, entry.value), 0);
 }
 
+export type PowerRuleValue = { sectorName: string; value: string };
+
+/** Sector totals and one grand total for the power-dynamics rules on a strategy. */
+export function powerRuleTotals(rows: PowerRuleValue[]): { total: number; sectors: { sectorName: string; total: number }[] } {
+  const sectors: { sectorName: string; total: number }[] = [];
+  const byName = new Map<string, { sectorName: string; total: number }>();
+  let total = 0;
+  for (const row of rows) {
+    const name = row.sectorName.trim() || 'Power dynamics';
+    let group = byName.get(name);
+    if (!group) {
+      group = { sectorName: name, total: 0 };
+      byName.set(name, group);
+      sectors.push(group);
+    }
+    const parsed = parseStrategyNumber(row.value);
+    if (parsed == null) continue;
+    group.total = addValues(group.total, parsed);
+    total = addValues(total, parsed);
+  }
+  return { total, sectors };
+}
+
 export function formatStrategyValue(value: number): string {
   const rounded = Math.round(value * 1e6) / 1e6;
   return String(rounded);

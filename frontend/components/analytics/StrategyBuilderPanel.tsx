@@ -10,8 +10,9 @@ import type { StyleProp, ViewStyle } from 'react-native';
 import { useQueries, useQuery } from '@tanstack/react-query';
 
 import FixtureMeasurementPanel from '@/components/analytics/FixtureMeasurementPanel';
-import PowerValueStrategyAside from '@/components/analytics/PowerValueStrategyAside';
-import PowerDynamicCallSearch from '@/components/match-detail/PowerDynamicCallSearch';
+import PowerDynamicCallSearch, { type PowerRuleValueDraft } from '@/components/match-detail/PowerDynamicCallSearch';
+import { callAspectById } from '@/utils/powerDynamicCallSearch';
+import { powerDynamicCall } from '@/utils/powerDynamicCalls';
 import DragScroll from '@/components/shared/DragScroll';
 import FilterDropdown from '@/components/shared/FilterDropdown';
 import PageControls, { PAGE_SIZE } from '@/components/shared/PageControls';
@@ -37,17 +38,7 @@ import { nextFixtureFor, normaliseTeam, type UpcomingLite } from '@/utils/statsG
 import { charactersFromFixtures, charactersFromStats, colourTint, levelGlyph, type TeamCharacterRead } from '@/utils/statsCharacters';
 import { timeSpan } from '@/services/perfLog';
 import { ordinaryRfsForStat, recentFormForStat, type RecentForm, type StatRfs } from '@/utils/fixtureRfs';
-import {
-  addPowerEntry,
-  createPowerStrategy,
-  loadPowerActiveId,
-  loadPowerStrategies,
-  removePowerEntry,
-  savePowerActiveId,
-  savePowerStrategies,
-  type PowerStrategyDraft,
-  type PowerValueStrategy,
-} from '@/utils/powerDynamicValueStrategy';
+import { formatStrategyValue, powerRuleTotals } from '@/utils/powerDynamicValueStrategy';
 import { teamResultsFromFixtures, type TeamResult } from '@/utils/teamResults';
 import { RESULT_FILTERS, LAST_RESULT_WINDOWS } from '@/utils/lastResults';
 import {
@@ -62,7 +53,7 @@ import {
 } from '@/utils/strategyBuilder';
 import { fonts, layout, spacing, theme } from '@/styles/theme';
 
-type CallMode = 'peg' | 'single' | 'combo' | 'power' | 'measure';
+type CallMode = 'peg' | 'single' | 'combo' | 'measure';
 type OddsPage = 'page1' | 'page2';
 
 const ALL = 'all';
@@ -224,30 +215,6 @@ function singleFromCondition(c: Condition): Partial<SingleState> {
   };
 }
 
-function PowerDynamicsInBuilder({
-  strategies,
-  onSaveValue,
-  onCreateStrategy,
-}: {
-  strategies: PowerValueStrategy[];
-  onSaveValue: (strategyId: string, draft: PowerStrategyDraft) => void;
-  onCreateStrategy: (name: string, draft: PowerStrategyDraft) => void;
-}) {
-  return (
-    <View style={styles.powerWrap}>
-      <Text style={styles.callHint}>
-        The same calls as the Power dynamics page. Tick sectors and calculations together. A fixture has to hold every selected in-option. A number next to an in-option can be saved onto a local strategy.
-      </Text>
-      <PowerDynamicCallSearch
-        heading={false}
-        strategies={strategies}
-        onSaveValue={onSaveValue}
-        onCreateStrategy={onCreateStrategy}
-      />
-    </View>
-  );
-}
-
 export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, live }: {
   live: HollywoodPopularOddsState;
   selectedLegs?: readonly BetSlipLeg[];
@@ -348,10 +315,6 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
   // The call type: Peg / Single / Combo listing, Power dynamics, or Measure
   // (probability checker — sidecar scores, does not alter listing).
   const [callMode, setCallMode] = useState<CallMode>('peg');
-  const [powerStrategies, setPowerStrategies] = useState<PowerValueStrategy[]>(() => loadPowerStrategies());
-  const [powerActiveId, setPowerActiveId] = useState<string | null>(() => loadPowerActiveId());
-  useEffect(() => { savePowerStrategies(powerStrategies); }, [powerStrategies]);
-  useEffect(() => { savePowerActiveId(powerActiveId); }, [powerActiveId]);
   const [singleMode, setSingleMode] = useState<'stat' | 'results'>('stat');
   // In Combo, each added rule is either a graded call or a numeric call.
   const [comboKind, setComboKind] = useState<'graded' | 'numeric'>('graded');
@@ -387,11 +350,11 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
   // A child strategy also needs the PARENT's data, to compute the parent's teams.
   const parentConfig = childOfId ? saved.find((s) => s.id === childOfId)?.config : undefined;
   const parentNeedsExport = parentConfig ? needsExport(parentConfig.conditions) : false;
-  const parentNeedsFixtures = parentConfig ? (needsFixtures(parentConfig.conditions) || parentConfig.conditions.some((c) => c.dimensionId === 'grading1')) : false;
+  const parentNeedsFixtures = parentConfig ? (needsFixtures(parentConfig.conditions) || parentConfig.conditions.some((c) => c.dimensionId === 'grading1' && !c.methodId.startsWith('pd:'))) : false;
   const wantExport = singleNeedsExport || measureNeedsExport || parentNeedsExport || (conditions.length > 0 && needsExport(conditions));
   const teamsNeedFixtures = conditions.length > 0 && needsFixtures(conditions);
   // The grading RFS overlay reads season fixtures; bounded to the capped leagues to limit load.
-  const rfsNeedsFixtures = conditions.some((c) => c.dimensionId === 'grading1');
+  const rfsNeedsFixtures = conditions.some((c) => c.dimensionId === 'grading1' && !c.methodId.startsWith('pd:'));
   // Goal-timing stats (first-15 / last-20) read stats/season per league — fetched
   // only when a timing Rule is in play, bounded to the capped leagues.
   const timingNeeded = conditions.some((c) => c.dimensionId === 'grading1' && c.methodId.startsWith('tm_'));
@@ -638,14 +601,15 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
   const [fSource, setFSource] = useState(ALL);
   // Gap/DA dominance (Method 2): home-dominant vs away-dominant.
   const [fDominance, setFDominance] = useState(ALL);
-  const hasGrading = conditions.some((c) => c.dimensionId === 'grading1');
+  const hasGrading = conditions.some((c) => c.dimensionId === 'grading1' && !c.methodId.startsWith('pd:'));
+  const scoringCount = conditions.filter((c) => !c.methodId.startsWith('pd:')).length;
   const [page, setPage] = useState(1);
 
   const filtered = useMemo(() => {
-    const base = filterResults(results, { league: fLeague, dimension: fDimension, color: fColor, minGames: fMinGames, minMatch: fMinMatch, total: conditions.length, group: hasGrading ? fGroup : ALL, column: hasGrading ? fColumn : ALL, letter: hasGrading ? fLetter : ALL, source: hasGrading ? fSource : ALL });
+    const base = filterResults(results, { league: fLeague, dimension: fDimension, color: fColor, minGames: fMinGames, minMatch: fMinMatch, total: scoringCount, group: hasGrading ? fGroup : ALL, column: hasGrading ? fColumn : ALL, letter: hasGrading ? fLetter : ALL, source: hasGrading ? fSource : ALL });
     if (fDominance === ALL) return base;
     return base.filter((r) => rankFor(r)?.dominantVenue === fDominance);
-  }, [results, fLeague, fDimension, fColor, fMinGames, fMinMatch, conditions.length, hasGrading, fGroup, fColumn, fLetter, fSource, fDominance, rankFor]);
+  }, [results, fLeague, fDimension, fColor, fMinGames, fMinMatch, scoringCount, hasGrading, fGroup, fColumn, fLetter, fSource, fDominance, rankFor]);
   const summary = useMemo(() => summarize(filtered), [filtered]);
   // Per-league grade distribution across the qualifiers, so each row can show its grade's share.
   const leagueShare = useMemo(() => gradeShareByLeague(results), [results]);
@@ -674,9 +638,9 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
   const onSingleConfig = useCallback((s: SingleState) => setSingle(s), []);
   const switchCall = (m: CallMode) => {
     if (m === callMode) return;
-    // Power / Measure are self-contained views — keep the user's Peg/Single
-    // rules intact when flipping to them and back.
-    if (m === 'power' || callMode === 'power' || m === 'measure' || callMode === 'measure') {
+    // Measure is a self-contained view — keep the user's rules intact when
+    // flipping to it and back.
+    if (m === 'measure' || callMode === 'measure') {
       setCallMode(m);
       return;
     }
@@ -746,6 +710,7 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
       return;
     }
     setCallMode(cfg.kind === 'combo' ? 'combo' : 'peg');
+    setComboKind('graded');
     setConditions(cfg.conditions.map((c) => ({ ...c, id: `c${(CONDITION_SEQ += 1)}`, options: { ...c.options } })));
     setLogic(cfg.logic);
     setBuildMode(cfg.conditions.some((c) => c.side === 'home' || c.side === 'away') ? 'split' : 'combined');
@@ -762,28 +727,41 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
   const clearChild = () => setChildOfId(null);
   const removeStrategy = (id: string) => { remove(id); setActiveId((cur) => (cur === id ? null : cur)); setChildOfId((cur) => (cur === id ? null : cur)); };
 
-  const savePowerValue = (strategyId: string, draft: PowerStrategyDraft) => {
-    setPowerStrategies((current) => current.map((item) => (item.id === strategyId ? addPowerEntry(item, draft) : item)));
-    setPowerActiveId(strategyId);
+  const powerConditions = conditions.filter((condition) => condition.methodId.startsWith('pd:'));
+  const powerRules = powerConditions.map((condition) => ({ aspectId: condition.methodId.slice(3), side: (condition.side ?? 'either') as FixtureSide }));
+  const removePowerRule = (aspectId: string, ruleSide: FixtureSide) => {
+    setConditions((current) => current.filter((condition) => !(condition.methodId === `pd:${aspectId}` && (condition.side ?? 'either') === ruleSide)));
+    setActiveId(null);
   };
-  const createPowerValueStrategy = (name: string, draft: PowerStrategyDraft) => {
-    const created = addPowerEntry(createPowerStrategy(name), draft);
-    setPowerStrategies((current) => [...current, created]);
-    setPowerActiveId(created.id);
+  const assignPowerValue = (draft: PowerRuleValueDraft & { side: FixtureSide; period: StrategyPeriod }) => {
+    setConditions((current) => {
+      const methodId = `pd:${draft.aspectId}`;
+      const index = current.findIndex((condition) => condition.methodId === methodId && (condition.side ?? 'either') === draft.side);
+      if (index >= 0) {
+        const next = current.slice();
+        next[index] = { ...next[index], options: { ...next[index].options, value: draft.value } };
+        return next;
+      }
+      if (!draft.value.trim()) return current;
+      return [...current, {
+        id: `c${(CONDITION_SEQ += 1)}`,
+        dimensionId: 'grading1',
+        period: draft.period,
+        methodId,
+        options: {
+          sectorId: draft.sectorId,
+          sectorName: draft.sectorName,
+          optionLabel: draft.optionLabel,
+          inOptionLabel: draft.inOptionLabel,
+          mark: draft.mark,
+          value: draft.value,
+        },
+        side: draft.side,
+      }];
+    });
+    setActiveId(null);
   };
-  const dropPowerValue = (strategyId: string, entryId: string) => {
-    setPowerStrategies((current) => current.map((item) => (item.id === strategyId ? removePowerEntry(item, entryId) : item)));
-  };
-  const aside = callMode === 'power' ? (
-    <View style={wide ? styles.asideWide : styles.asideStacked}>
-      <PowerValueStrategyAside
-        strategies={powerStrategies}
-        activeId={powerActiveId}
-        onSelect={setPowerActiveId}
-        onRemoveEntry={dropPowerValue}
-      />
-    </View>
-  ) : (
+  const aside = (
     <SavedStrategiesPanel
       saved={saved}
       activeId={activeId}
@@ -869,9 +847,6 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
         })}
       </View>
       <View style={styles.callRow}>
-        <Pressable accessibilityRole="button" accessibilityState={{ selected: callMode === 'power' }} onPress={() => switchCall('power')} style={[styles.callBtn, callMode === 'power' && styles.callBtnOn]}>
-          <Text style={[styles.callBtnText, callMode === 'power' && styles.callBtnTextOn]}>Power dynamics</Text>
-        </Pressable>
         <Pressable accessibilityRole="button" accessibilityState={{ selected: callMode === 'measure' }} onPress={() => switchCall('measure')} style={[styles.callBtn, callMode === 'measure' && styles.callBtnOn]}>
           <Text style={[styles.callBtnText, callMode === 'measure' && styles.callBtnTextOn]}>Measure · probability</Text>
         </Pressable>
@@ -887,14 +862,12 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
         </Pressable>
       </View>
       <Text style={styles.callHint}>
-        {callMode === 'power'
-          ? 'Power dynamics — the same calls as the Power dynamics page. Tick in-options in any sector. Each sector keeps its fixtures, and the sector name stays on the results.'
-          : callMode === 'measure'
+        {callMode === 'measure'
           ? 'Measure — probability checker for upcoming fixtures. Seven peg graders award points (system defaults or your own). Does not change Peg / Single listing.'
           : callMode === 'peg'
           ? 'Peg — the graded strategy: combine several rules (AND / OR) on the combined-list grades. Open a qualifying team to see its last 5 · 8 · 10 · 15 · 20 results and how it did on the stat.'
           : callMode === 'combo'
-            ? 'Combo — one strategy mixing both: add Peg (graded) rules and Single (numbers) rules, combined with AND / OR. Each rule’s Venue binds its fixture side, so Home and Away rules sync onto the right team.'
+            ? 'Combo — one strategy mixing both: add Peg (graded) rules and Single (numbers) rules, combined with AND / OR. Power dynamics opens from the Power Dynamics category inside a Peg rule.'
             : 'Single — one call by the numbers: a stat ranked highest → lowest, or filter teams by their last-game results.'}
       </Text>
       {childOfId ? (
@@ -904,13 +877,7 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
         </View>
       ) : null}
 
-      {callMode === 'power' ? (
-        <PowerDynamicsInBuilder
-          strategies={powerStrategies}
-          onSaveValue={savePowerValue}
-          onCreateStrategy={createPowerValueStrategy}
-        />
-      ) : callMode === 'measure' ? (
+      {callMode === 'measure' ? (
         <FixtureMeasurementPanel
           fixtures={up.fixtures.filter((fx) => fixtureCompIds.has(fx.competition.id))}
           bundles={bundles}
@@ -957,21 +924,20 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
 
           {/* A. Strategy configuration */}
           {buildMode === 'combined' ? (
-            <ConditionBuilder narrow={narrow} onAdd={addCondition} />
+            <ConditionBuilder narrow={narrow} onAdd={addCondition} powerRules={powerRules} powerConditions={powerConditions} onRemovePower={removePowerRule} onAssignPowerValue={assignPowerValue} />
           ) : (
             <View style={[styles.splitRow, narrow && styles.filterCol]}>
               <View style={wide ? styles.flex : styles.full}>
-                <ConditionBuilder narrow={narrow} fixedSide="home" title="🏠 Home team · Rule" onAdd={addCondition} />
+                <ConditionBuilder narrow={narrow} fixedSide="home" title="🏠 Home team · Rule" onAdd={addCondition} powerRules={powerRules} powerConditions={powerConditions} onRemovePower={removePowerRule} onAssignPowerValue={assignPowerValue} />
               </View>
               <View style={wide ? styles.flex : styles.full}>
-                <ConditionBuilder narrow={narrow} fixedSide="away" title="✈ Away team · Rule" onAdd={addCondition} />
+                <ConditionBuilder narrow={narrow} fixedSide="away" title="✈ Away team · Rule" onAdd={addCondition} powerRules={powerRules} powerConditions={powerConditions} onRemovePower={removePowerRule} onAssignPowerValue={assignPowerValue} />
               </View>
             </View>
           )}
         </>
       ) : callMode === 'combo' ? (
         <>
-          {/* Result mode (teams / fixtures) */}
           <View style={styles.modeRow}>
             {([['teams', 'Teams'], ['fixtures', 'Fixtures · grade qualification']] as const).map(([v, label]) => {
               const on = resultMode === v;
@@ -982,9 +948,6 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
               );
             })}
           </View>
-          {/* Build mode: one combined builder (either team), or separate Home | Away
-              panels — so a Fixtures query filters the home team by its rules and the
-              away team by its own, exactly like a real home-vs-away fixture. */}
           <View style={styles.modeRow}>
             {([['combined', 'Combined (either team)'], ['split', 'Home vs Away']] as const).map(([v, label]) => {
               const on = buildMode === v;
@@ -995,8 +958,6 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
               );
             })}
           </View>
-          {/* Combo: switch between adding a Peg (graded) rule and a Single (numbers)
-              rule. Both land in one rule list and combine (AND / OR) to one result. */}
           <View style={styles.modeRow}>
             {([['graded', '🧷 Peg rule'], ['numeric', '① Single rule']] as const).map(([v, label]) => {
               const on = comboKind === v;
@@ -1007,10 +968,10 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
               );
             })}
           </View>
-          <Text style={styles.callHint}>Add Peg and Single rules in any mix — they stack in one rule list and sync. {buildMode === 'split' ? 'Home rules apply to the home team and Away rules to the away team — a Fixtures query returns the matches where both sides qualify.' : 'Each rule’s Venue binds the fixture side (Home → home team, Away → away team), so Fixtures returns only matches meeting every rule on its side.'}</Text>
+          <Text style={styles.callHint}>Add Peg and Single rules in any mix — they stack in one rule list and sync. {buildMode === 'split' ? 'Home rules apply to the home team and Away rules to the away team — a Fixtures query returns the matches where both sides qualify.' : 'Each rule’s Venue binds the fixture side (Home → home team, Away → away team), so Fixtures returns only matches meeting every rule on its side.'} Power dynamics is the Power Dynamics category inside a Peg rule.</Text>
           {buildMode === 'combined' ? (
             comboKind === 'graded' ? (
-              <ConditionBuilder narrow={narrow} title="🧷 Peg rule (graded)" onAdd={addCondition} />
+              <ConditionBuilder narrow={narrow} title="🧷 Peg rule (graded)" onAdd={addCondition} powerRules={powerRules} powerConditions={powerConditions} onRemovePower={removePowerRule} onAssignPowerValue={assignPowerValue} />
             ) : (
               <SingleRuleBuilder narrow={narrow} onAdd={addCondition} />
             )
@@ -1018,14 +979,14 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
             <View style={[styles.splitRow, narrow && styles.filterCol]}>
               <View style={wide ? styles.flex : styles.full}>
                 {comboKind === 'graded' ? (
-                  <ConditionBuilder narrow={narrow} fixedSide="home" title="🏠 Home team · Peg rule" onAdd={addCondition} />
+                  <ConditionBuilder narrow={narrow} fixedSide="home" title="🏠 Home team · Peg rule" onAdd={addCondition} powerRules={powerRules} powerConditions={powerConditions} onRemovePower={removePowerRule} onAssignPowerValue={assignPowerValue} />
                 ) : (
                   <SingleRuleBuilder narrow={narrow} fixedSide="home" title="🏠 Home team · Single rule" onAdd={addCondition} />
                 )}
               </View>
               <View style={wide ? styles.flex : styles.full}>
                 {comboKind === 'graded' ? (
-                  <ConditionBuilder narrow={narrow} fixedSide="away" title="✈ Away team · Peg rule" onAdd={addCondition} />
+                  <ConditionBuilder narrow={narrow} fixedSide="away" title="✈ Away team · Peg rule" onAdd={addCondition} powerRules={powerRules} powerConditions={powerConditions} onRemovePower={removePowerRule} onAssignPowerValue={assignPowerValue} />
                 ) : (
                   <SingleRuleBuilder narrow={narrow} fixedSide="away" title="✈ Away team · Single rule" onAdd={addCondition} />
                 )}
@@ -1069,7 +1030,7 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
       ) : null}
 
       {/* B. Conditions + logic */}
-      {callMode === 'single' || callMode === 'power' || callMode === 'measure' ? null : conditions.length > 0 ? (
+      {callMode === 'single' || callMode === 'measure' ? null : conditions.length > 0 ? (
         <View style={styles.conditionsCard}>
           <View style={styles.conditionsHead}>
             <Text style={styles.sectionLabel}>Rules</Text>
@@ -1108,6 +1069,7 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
               );
             })}
           </View>
+          {powerConditions.length > 0 ? <PowerDynamicsTotals conditions={powerConditions} /> : null}
           {saving ? (
             <View style={styles.saveBox}>
               <Text style={styles.saveFieldLabel}>Name *</Text>
@@ -1150,16 +1112,18 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
       )}
 
       {/* Status */}
-      {callMode === 'single' || callMode === 'power' || callMode === 'measure' ? null : (
+      {callMode === 'single' || callMode === 'measure' ? null : (
       <View style={styles.statusRow}>
         {loading || (resultMode === 'fixtures' && up.loading) ? (
           <><ActivityIndicator size="small" color={theme.accentGreen} /><Text style={styles.statusMuted}>{pendingLeagues > 0
             ? `Loading data for ${pendingLeagues} ${pendingLeagues === 1 ? 'league' : 'leagues'}…`
             : feed.loading ? 'Loading the league list…' : 'Loading upcoming fixtures…'}</Text></>
         ) : resultMode === 'teams' ? (
-          conditions.length > 0
-            ? <Text style={styles.statusLive}>● {summary.teams} teams · {summary.leagues} leagues · {logic.toUpperCase()} of {conditions.length} rule{conditions.length > 1 ? 's' : ''}</Text>
-            : <Text style={styles.statusMuted}>Add a Rule to see the qualifying teams.</Text>
+          scoringCount > 0
+            ? <Text style={styles.statusLive}>● {summary.teams} teams · {summary.leagues} leagues · {logic.toUpperCase()} of {scoringCount} rule{scoringCount === 1 ? '' : 's'}</Text>
+            : conditions.length > 0
+              ? <Text style={styles.statusMuted}>Power-dynamics options are saved with the rules.</Text>
+              : <Text style={styles.statusMuted}>Add a Rule to see the qualifying teams.</Text>
         ) : (
           <Text style={styles.statusLive}>● {fxFiltered.length} qualifying fixtures{conditions.length > 0 ? ' · home/away attributes matched' : ''}</Text>
         )}
@@ -1167,7 +1131,7 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
       )}
 
       {/* ===== Teams mode ===== */}
-      {callMode !== 'power' && callMode !== 'measure' && resultMode === 'teams' && conditions.length > 0 && !loading ? (
+      {callMode !== 'measure' && resultMode === 'teams' && scoringCount > 0 && !loading ? (
         <>
           <View style={styles.summaryRow}>
             <SummaryTile label="Teams" value={summary.teams} color={theme.accentBlue} />
@@ -1205,7 +1169,7 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
           ) : (
             <>
               <PageControls page={safe} pages={pages} total={filtered.length} from={start + 1} to={start + visible.length} onChange={setPage} />
-              <TeamsTable rows={visible} upcoming={upcoming} target={targetDef ?? null} fixturesByComp={fixturesByComp} compIdByName={compIdByName} total={conditions.length} share={leagueShare} breakdownFor={breakdownFor} rfsFor={rfsFor} recentFormFor={recentFormFor} rankFor={rankFor} charFor={charFor} />
+              <TeamsTable rows={visible} upcoming={upcoming} target={targetDef ?? null} fixturesByComp={fixturesByComp} compIdByName={compIdByName} total={scoringCount} share={leagueShare} breakdownFor={breakdownFor} rfsFor={rfsFor} recentFormFor={recentFormFor} rankFor={rankFor} charFor={charFor} />
               <PageControls page={safe} pages={pages} total={filtered.length} from={start + 1} to={start + visible.length} onChange={setPage} />
             </>
           )}
@@ -1213,7 +1177,7 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
       ) : null}
 
       {/* ===== Fixtures mode · grade qualification ===== */}
-      {callMode !== 'power' && callMode !== 'measure' && resultMode === 'fixtures' && !loading && !up.loading ? (
+      {callMode !== 'measure' && resultMode === 'fixtures' && !loading && !up.loading ? (
         <>
           <View style={styles.filterCard}>
             <View style={[styles.filterRow, narrow && styles.filterCol]}>
@@ -1573,9 +1537,43 @@ function SegGroup<T extends string>({ label, value, options, onChange }: { label
   );
 }
 
+function PowerDynamicsTotals({ conditions }: { conditions: Condition[] }) {
+  const { total, sectors } = powerRuleTotals(conditions.map((condition) => ({
+    sectorName: condition.options.sectorName ?? '',
+    value: condition.options.value ?? '',
+  })));
+  return (
+    <View style={styles.powerTotals}>
+      <View style={styles.powerTotalsHead}>
+        <Text style={styles.powerTotalsTitle}>Power dynamics</Text>
+        <Text style={styles.powerTotalsGrand}>{formatStrategyValue(total)}</Text>
+      </View>
+      <Text style={styles.logicHint}>Each number stays with its sector and in-option. Sector totals add into the green total.</Text>
+      {sectors.map((sector) => (
+        <View key={sector.sectorName} style={styles.powerSectorRow}>
+          <Text style={styles.powerSectorName}>{sector.sectorName}</Text>
+          <Text style={styles.powerSectorTotal}>{formatStrategyValue(sector.total)}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 /** A. Self-contained Rule builder: reads its own Period · Venue · Team, then
  *  picks the stat (always graded on the combined list) and its options. */
-function ConditionBuilder({ narrow, fixedSide, title, onAdd, dimId: dimIdProp, addLabel, defaultOpts }: { narrow: boolean; fixedSide?: FixtureSide; title?: string; onAdd: (c: Condition) => void; dimId?: string; addLabel?: string; defaultOpts?: Record<string, string> }) {
+function ConditionBuilder({ narrow, fixedSide, title, onAdd, dimId: dimIdProp, addLabel, defaultOpts, powerRules = [], powerConditions = [], onRemovePower, onAssignPowerValue }: {
+  narrow: boolean;
+  fixedSide?: FixtureSide;
+  title?: string;
+  onAdd: (c: Condition) => void;
+  dimId?: string;
+  addLabel?: string;
+  defaultOpts?: Record<string, string>;
+  powerRules?: { aspectId: string; side: FixtureSide }[];
+  powerConditions?: Condition[];
+  onRemovePower?: (aspectId: string, side: FixtureSide) => void;
+  onAssignPowerValue?: (draft: PowerRuleValueDraft & { side: FixtureSide; period: StrategyPeriod }) => void;
+}) {
   // A Peg Rule is the combined-list grading (Roman I·1·A … VII·3·F). A Single call
   // instead drives the numeric Stat filter (percentages / averages / PPG) with a
   // ≥/≤ threshold, so `dimId` selects which engine this builder speaks to.
@@ -1668,18 +1666,71 @@ function ConditionBuilder({ narrow, fixedSide, title, onAdd, dimId: dimIdProp, a
           </View>
         </View>
       ) : null}
-      <View style={[styles.filterRow, narrow && styles.filterCol]}>
-        <FilterDropdown
-          label={isWin ? 'State (scored / conceded)' : `Stat / feature${category === 'all' ? '' : ` · ${methods.length}`}`}
-          value={methodId}
-          options={methods}
-          onChange={setMethodId}
-          style={styles.full}
-        />
-      </View>
+      {category === 'power' ? null : (
+        <View style={[styles.filterRow, narrow && styles.filterCol]}>
+          <FilterDropdown
+            label={isWin ? 'State (scored / conceded)' : `Stat / feature${category === 'all' ? '' : ` · ${methods.length}`}`}
+            value={methodId}
+            options={methods}
+            onChange={setMethodId}
+            style={styles.full}
+          />
+        </View>
+      )}
       {isWin ? <Text style={styles.readNote}>Goal-timing windows use the feed&apos;s measured 15-minute data — overall only, Scored or Conceded. (Per-minute data for an exact first-10′ isn&apos;t available.)</Text> : null}
-      {methodId.startsWith('pd:') ? <Text style={styles.readNote}>⚡ Power Dynamics is a placeholder — those stats are added separately by someone else. This Rule won&apos;t surface teams yet.</Text> : null}
-      {dim.options && dim.options.length > 0 ? (
+      {category === 'power' ? (
+        <PowerDynamicCallSearch
+          heading={false}
+          calling={false}
+          values={(() => {
+            const effSide: FixtureSide = fixedSide ?? (side !== 'either' ? side : scope === 'home' ? 'home' : scope === 'away' ? 'away' : 'either');
+            const saved: Record<string, string> = {};
+            for (const condition of powerConditions) {
+              if ((condition.side ?? 'either') !== effSide) continue;
+              const key = condition.methodId.slice(3).replace(/::(tick|wrong)$/, '');
+              if (condition.options.value) saved[key] = condition.options.value;
+            }
+            return saved;
+          })()}
+          onRuleValue={(draft) => {
+            const effSide: FixtureSide = fixedSide ?? (side !== 'either' ? side : scope === 'home' ? 'home' : scope === 'away' ? 'away' : 'either');
+            onAssignPowerValue?.({ ...draft, side: effSide, period });
+          }}
+          aspectIds={powerRules.filter((rule) => rule.side === (fixedSide ?? (side !== 'either' ? side : scope === 'home' ? 'home' : scope === 'away' ? 'away' : 'either'))).map((rule) => rule.aspectId)}
+          onAspectIdsChange={(ids) => {
+            const effSide: FixtureSide = fixedSide ?? (side !== 'either' ? side : scope === 'home' ? 'home' : scope === 'away' ? 'away' : 'either');
+            const current = powerRules.filter((rule) => rule.side === effSide).map((rule) => rule.aspectId);
+            const have = new Set(current);
+            const want = new Set(ids);
+            for (const id of ids) {
+              if (have.has(id)) continue;
+              const aspect = callAspectById(id);
+              const sector = aspect ? powerDynamicCall(aspect.tabId) : undefined;
+              const option = sector?.functions.find((item) => item.id === aspect?.functionId);
+              const rowKey = id.replace(/::(tick|wrong)$/, '');
+              const prior = powerConditions.find((condition) => (condition.side ?? 'either') === effSide && condition.methodId.slice(3).replace(/::(tick|wrong)$/, '') === rowKey);
+              onAdd({
+                id: `c${(CONDITION_SEQ += 1)}`,
+                dimensionId: dimId,
+                period,
+                methodId: `pd:${id}`,
+                options: {
+                  sectorId: aspect?.tabId ?? '',
+                  sectorName: sector?.name ?? aspect?.tabId ?? '',
+                  optionLabel: option?.label ?? aspect?.functionId ?? '',
+                  inOptionLabel: aspect?.label ?? id,
+                  mark: aspect?.mark ?? '',
+                  value: prior?.options.value ?? '',
+                },
+                side: effSide,
+              });
+            }
+            for (const id of current) if (!want.has(id)) onRemovePower?.(id, effSide);
+          }}
+        />
+      ) : null}
+      {category !== 'power' && methodId.startsWith('pd:') ? <Text style={styles.readNote}>⚡ Power Dynamics is a placeholder — those stats are added separately by someone else. This Rule won&apos;t surface teams yet.</Text> : null}
+      {category !== 'power' && dim.options && dim.options.length > 0 ? (
         <View style={[styles.filterRow, narrow && styles.filterCol]}>
           {dim.options.filter((o) => (o.visible ? o.visible(opts) : true)).map((o) => (
             o.kind === 'number' ? (
@@ -1699,9 +1750,11 @@ function ConditionBuilder({ narrow, fixedSide, title, onAdd, dimId: dimIdProp, a
           ))}
         </View>
       ) : null}
-      <Pressable accessibilityRole="button" onPress={add} style={({ pressed }) => [styles.addBtn, pressed && styles.addBtnPressed]}>
-        <Text style={styles.addBtnText}>{addLabel ?? '+ Add Rule'}</Text>
-      </Pressable>
+      {category === 'power' ? null : (
+        <Pressable accessibilityRole="button" onPress={add} style={({ pressed }) => [styles.addBtn, pressed && styles.addBtnPressed]}>
+          <Text style={styles.addBtnText}>{addLabel ?? '+ Add Rule'}</Text>
+        </Pressable>
+      )}
     </View>
   );
 }
@@ -2445,6 +2498,13 @@ const styles = StyleSheet.create({
   chipText: { fontFamily: fonts.bodyMedium, fontSize: 11, color: theme.textPrimary, maxWidth: 320 },
   chipX: { width: 18, height: 18, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.surfaceMuted },
   chipXText: { fontFamily: fonts.bodySemiBold, fontSize: 13, color: theme.textMuted, lineHeight: 15 },
+  powerTotals: { borderWidth: layout.borderWidth, borderColor: theme.border, borderRadius: layout.borderRadius, backgroundColor: theme.bg, padding: spacing.sm, gap: 6 },
+  powerTotalsHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  powerTotalsTitle: { fontFamily: fonts.bodySemiBold, fontSize: 13, color: theme.textPrimary },
+  powerTotalsGrand: { fontFamily: fonts.display, fontSize: 22, color: theme.accentGreen },
+  powerSectorRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  powerSectorName: { fontFamily: fonts.bodyMedium, fontSize: 12, color: theme.textPrimary, flexShrink: 1 },
+  powerSectorTotal: { fontFamily: fonts.bodySemiBold, fontSize: 14, color: theme.accentGreen },
 
   statusRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 20, marginTop: spacing.md },
   statusLive: { fontFamily: fonts.bodyMedium, fontSize: 12, color: theme.accentGreen },
