@@ -468,6 +468,11 @@ export type BuildOptions = {
   teamRanks?: { teamId: number; rank: number }[];
   /** How to label a fixture's league in the representation (default: competition_id). */
   leagueKey?: (fx: RawFixture) => string;
+  /**
+   * Strategy / Measure path: skip CountedGame attachments and `_signal` strings.
+   * Numeric stats stay identical — Stats Tables still build full rows (default).
+   */
+  slim?: boolean;
 };
 
 function makeRow(
@@ -476,12 +481,15 @@ function makeRow(
   season: string,
   values: Record<string, number | null>,
   sample: number,
+  slim = false,
 ): TeamStatRow {
   const row: TeamStatRow = { team_name: name, league_id: league, season };
   for (const [key, v] of Object.entries(values)) {
     row[key] = v ?? Number.NaN; // NaN → JSON null; keeps the column present
-    row[`${key}_signal`] =
-      v == null || RAW_KEYS.has(key) || NOT_DERIVABLE.has(key) ? '' : statSignal(v);
+    if (!slim) {
+      row[`${key}_signal`] =
+        v == null || RAW_KEYS.has(key) || NOT_DERIVABLE.has(key) ? '' : statSignal(v);
+    }
   }
   (row as Record<string, unknown>).sample_size = sample;
   return row;
@@ -585,6 +593,7 @@ function addToPool(pool: LeaguePool, matches: TeamMatch[], period: Period) {
 export function buildStatsTables(opts: BuildOptions): TeamStatsExport {
   const leagueKey = opts.leagueKey ?? ((fx) => String(fx.competition_id));
   const season = opts.season ?? '';
+  const slim = opts.slim === true;
   const teamRanks = opts.teamRanks ?? [];
   const bandByTeam = new Map(
     teamRanks.map((team) => [team.teamId, bandOf(team.rank, teamRanks.length)]),
@@ -696,17 +705,17 @@ export function buildStatsTables(opts: BuildOptions): TeamStatsExport {
         const counted = matchesForPeriod(scoped, period);
         const ord = ordinaryValues(counted, period);
         const sample = counted.length;
-        const seasonGames = countedFrom(counted);
+        const seasonGames = slim ? null : countedFrom(counted);
         const poolKey = `${period}_${scope}`;
         const pool = pools.get(poolKey) ?? emptyPool();
         addToPool(pool, counted, period);
         pools.set(poolKey, pool);
-        const withGames = (row: TeamStatRow, games: CountedGame[]) => {
+        const withGames = (row: TeamStatRow, games: CountedGame[] | null) => {
           if (teamId != null) row.team_id = teamId;
-          setRowGames(row, games);
+          if (games) setRowGames(row, games);
           return row;
         };
-        ensure(`ordinary_${period}_${scope}`).push(withGames(makeRow(name, league, season, ord, sample), seasonGames));
+        ensure(`ordinary_${period}_${scope}`).push(withGames(makeRow(name, league, season, ord, sample, slim), seasonGames));
         const ppg = computePpg(counted, period);
         const tierPpg = (band: 'green' | 'yellow' | 'red') => {
           const againstBand = counted.filter((match) => bandByTeam.get(match.opponentId ?? -1) === band);
@@ -720,19 +729,19 @@ export function buildStatsTables(opts: BuildOptions): TeamStatsExport {
             ppg_vs_yellow: tierPpg('yellow'),
             ppg_vs_red: tierPpg('red'),
             ...ord,
-          }, sample), seasonGames),
+          }, sample, slim), seasonGames),
         );
         ensure(`series_${period}_${scope}`).push(
-          withGames(makeRow(name, league, season, computeSeries(scoped, period), sample), seasonGames),
+          withGames(makeRow(name, league, season, computeSeries(scoped, period), sample, slim), seasonGames),
         );
         const half =
           period === 'ft'
             ? (Object.fromEntries(HALF_ONLY_STATS.map((k) => [k, null])) as Record<string, number | null>)
             : computeHalfOnly(counted, period);
         const ftValues = computeFtOnly(scoped);
-        const ftRow = makeRow(name, league, season, { ...ftValues, ...half, ...ord }, sample);
+        const ftRow = makeRow(name, league, season, { ...ftValues, ...half, ...ord }, sample, slim);
         (ftRow as Record<string, unknown>).ht_sample = scoped.filter(halfIsUsable).length;
-        ensure(`ft_only_${period}_${scope}`).push(withGames(ftRow, period === 'ft' ? countedFrom(scoped) : seasonGames));
+        ensure(`ft_only_${period}_${scope}`).push(withGames(ftRow, slim ? null : (period === 'ft' ? countedFrom(scoped) : seasonGames)));
         for (const [winPrefix, winSize] of Object.entries(WINDOWS)) {
           if (winPrefix === 'ordinary') continue;
           const windowed = counted.slice(0, winSize);
@@ -761,8 +770,8 @@ export function buildStatsTables(opts: BuildOptions): TeamStatsExport {
                 ppg_vs_red: recentTierPpg('red'),
                 ...recentFtOnly,
                 ...recentHalf,
-              }, windowed.length),
-              countedFrom(windowed),
+              }, windowed.length, slim),
+              slim ? null : countedFrom(windowed),
             ),
           );
         }
@@ -790,7 +799,7 @@ export function buildStatsTables(opts: BuildOptions): TeamStatsExport {
         }
         avg[key] = pool.games ? rate(pool.hits[key] ?? 0, pool.games) : null;
       }
-      ensure(`league_avg_${period}_${scope}`).push(makeRow('League', String(scope), season, avg, pool.games));
+      ensure(`league_avg_${period}_${scope}`).push(makeRow('League', String(scope), season, avg, pool.games, slim));
     }
   }
 
@@ -838,6 +847,8 @@ export async function buildLeagueStatsLive(
     teamRanks?: { teamId: number; rank: number }[];
     maxPages?: number;
     cache?: 'off';
+    /** Strategy Builder / Measure — same stats, far less heap. */
+    slim?: boolean;
   },
 ): Promise<TeamStatsExport> {
   const fixtures = await fetcher({
@@ -855,6 +866,7 @@ export async function buildLeagueStatsLive(
     season: opts.season,
     teamRanks: opts.teamRanks,
     leagueKey: () => String(opts.competitionId),
+    slim: opts.slim,
   });
 }
 

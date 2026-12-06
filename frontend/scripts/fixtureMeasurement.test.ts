@@ -4,6 +4,7 @@
 import type { TeamStatRow, TeamStatsExport } from '../types/data';
 import {
   BTTS_PROB_FLOOR,
+  PEG_GROUPS,
   SYSTEM_WEIGHTS,
   measureFixture,
   resolveWeights,
@@ -92,7 +93,24 @@ console.log('\nFT BTTS · full skeleton boards');
   check('left scoring tree has Sc*/Sc%/Sc/m/Sc/F', m.left.scoringHome.length === 4);
   check('left conceding tree has 4 reads', m.left.concedingHome.length === 4);
   check('left DA home/away flags exist', m.left.daHomeAway.length > 0);
+  check('left DA H/A labels typed (no undefined)', m.left.daHomeAway.every((f) =>
+    f.label.startsWith('DA H/A') && !/undefined/.test(f.label) && !/undefined/.test(f.detail ?? '')));
+  check('left DA 1H/2H labels typed', m.left.daHalves.every((f) => f.label.startsWith('DA 1H/2H')));
   check('left opposites exist', m.left.opposites.length > 0);
+  check('left DA Opposites labels typed', m.left.opposites.every((f) => f.label.startsWith('DA Opposites')));
+  check('left PEG allocation flags exist', m.left.pegAllocation.length > 0);
+  check('left DA colours flags exist', m.left.daColours.length >= 2);
+  check('left DA Colour labels typed', m.left.daColours.every((f) => f.label.startsWith('DA Colour')));
+  check('left DA Strength labels typed', m.left.daStrength.every((f) => f.label.startsWith('DA Strength')));
+  check('left practical sectors cover Home/Away · halves · Colours · Opposites', m.left.practical.length === 5);
+  check('pegReads T/L Normal present', !!m.left.pegReads?.homeTl.normal.position);
+  check('Sipho Non-DA/DA call lines next to called stat', m.left.pegCallLines.length === 2
+    && m.left.pegCallLines[0].nonDa.length === 3
+    && m.left.pegCallLines[0].da.length === 3
+    && m.left.pegCallLines[0].nonDa[1].includes('[T/L]'));
+  check('detail:false skips heavy left board', measureFixture({
+    homeName: 'Alpha', homeId: 1, awayName: 'Bravo', awayId: 2, stats: richStats, detail: false,
+  }).left.pegAllocation.length === 0);
 
   check('right enhanced flags', m.right.enhanced.length >= 2);
   check('right concoction flags', m.right.concoction.length >= 1);
@@ -102,16 +120,71 @@ console.log('\nFT BTTS · full skeleton boards');
   check('right scarcity flags', m.right.scarcity.length === 2);
   check('right limiting flags', m.right.limiting.length === 2);
   check('right colour verification', m.right.colourVerification.length >= 2);
+  check('less goals factors has 8', m.right.lessGoalsFactors.length === 8);
+  check('abundanceAgent aliases less goals', m.right.abundanceAgent === m.right.lessGoalsFactors
+    || m.right.abundanceAgent.length === m.right.lessGoalsFactors.length);
+  check('character mix has 7 more-goals factors', m.right.characterMixFactors.length === 7);
+  check('more goals concoctions present', m.right.moreGoalsConcoctions.length === 2);
+  check('concoction DA types present', m.right.concoctionDa.length >= 6);
+  check('scarcity agent has 7 factors', m.right.scarcityAgent.length === 7);
+  check('factor ledger tags more and less', m.right.factorLedger.some((f) => f.callSide === 'more')
+    && m.right.factorLedger.some((f) => f.callSide === 'less'));
+  check('clear objective board present', m.right.clearObjective.length >= 5);
+  check('T1/T2/concoction counting present', m.right.teamCounting.length === 3);
+  check('scoring as characters present', m.right.scoringCharacters.length === 4);
+  check('DA strength lives under Tools (left)', m.left.daStrength.length >= 5);
+  check('team strengths & weaknesses board', m.left.teamStrengthWeakness.length >= 10
+    && m.left.teamStrengthWeakness.some((f) => /STRENGTH/.test(f.label))
+    && m.left.teamStrengthWeakness.some((f) => /WEAKNESS/.test(f.label))
+    && m.left.teamStrengthWeakness.some((f) => /Compare/.test(f.label)));
+  check('Peg importance I–VII', m.right.pegImportance.length === 7);
+  check('holistic skeleton combines grades + factors', m.holistic.gradeMax > 0
+    && (m.holistic.moreGoalsPossible + m.holistic.lessGoalsPossible) > 0
+    && m.holistic.prediction.includes('Holistic'));
+  check('factor points board scores present factors', m.factorPoints.items.length === 17
+    && m.factorPoints.max > 0);
+  check('combined total = grades + approach factors', m.combinedTotal === m.holistic.combinedTotal
+    && m.combinedMax === m.holistic.combinedMax);
+  check('present factors list only ok hits', m.factorPoints.present.every((id) =>
+    m.factorPoints.items.find((i) => i.id === id)?.ok === true));
+  check('Peg Strong payroll maps 1·A … 3·A', PEG_GROUPS.map((g) => g.combined).join(' ') === '1·A 1·B 2·A 2·B 1·C 2·C 3·A');
+  check('Peg II and IV are DA (Double Agent)', PEG_GROUPS[1].da === true && PEG_GROUPS[3].da === true && PEG_GROUPS[0].da === false);
+  check('Peg importance labels Strong combined', m.right.pegImportance[0].label.includes('Strong I') && m.right.pegImportance[0].label.includes('1·A'));
+  check('hidden things board present', m.right.hiddenThings.length >= 3);
+  check('group / single calls present', m.right.groupSingleCalls.length === 3);
+  check('sync bookies board present', m.right.syncBookies.length >= 2);
+  check('net worth assets/liabilities/balance', m.right.netWorth.length === 3);
+  check('4 separation methods', m.right.fourSeparations.length === 4);
+  check('register includes abundance/mix/DA hits', m.register.possible >= 4 + 8 + 7);
+
+  const withOdds = measureFixture({
+    homeName: 'Alpha', homeId: 1, awayName: 'Bravo', awayId: 2, stats: richStats,
+    odds: {
+      ft_result: { home: 2.4, draw: 3.2, away: 2.9 },
+      btts: { yes: 2.25, no: 1.65 },
+    },
+  });
+  check('big-odds / sync boards read prices', withOdds.right.hiddenThings.some((f) => f.id === 'hid_big_odds')
+    && withOdds.right.syncBookies.some((f) => f.detail.includes('1X2') || f.detail.includes('pending') || f.detail.includes('balanced') || f.detail.includes('off')));
+  check('group call can hit both sides', withOdds.right.groupSingleCalls.find((f) => f.id === 'gs_group')?.ok === true);
+  check('net worth balance present', withOdds.right.netWorth.some((f) => f.id === 'nw_balance'));
 
   check('register score has hits', m.register.hits > 0 && m.register.possible > 0, `${m.register.hits}/${m.register.possible}`);
   check('rule1 has 14 slots', m.rule1.length === 14);
+  check('rule1 FT home/away are slots 1–2', m.rule1[0].n === 1 && m.rule1[1].n === 2 && m.rule1[0].id === 'ft_home');
+  check('character mixing is slots 3–4', m.rule1[2].n === 3 && m.rule1[3].n === 4 && m.rule1[2].id === 'char_mix_home' && m.rule1[3].id === 'char_mix_away');
   check('rule1 FT home/away can hit', m.rule1[0].ok && m.rule1[1].ok);
+  check('scoring 4-point block present', m.scoringPoints.possible === 4 && m.scoringPoints.items.length === 4);
+  check('scoring points land on register', m.register.scoring.points === m.scoringPoints.points);
+  check('Peg groups use Roman I–VII', PEG_GROUPS.every((g, i) => g.roman === (['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'] as const)[i]));
 
   const league = m.groups.find((g) => g.groupId === 'league_prob')!;
   check('league_prob earns full system weight (7)', league.earned === SYSTEM_WEIGHTS.league_prob, String(league.earned));
   check('da_power can score now', (m.groups.find((g) => g.groupId === 'da_power')?.earned ?? -1) >= 0);
   check('characters group scores', (m.groups.find((g) => g.groupId === 'characters')?.earned ?? 0) > 0);
   check('total > 0 and ≤ max', m.total > 0 && m.total <= m.max, `${m.total}/${m.max}`);
+  check('verdict uses preferred market term', m.verdict.headline.includes('BTTS Yes'));
+  check('verdict why mentions League / probability or Character mixing or Limiting', m.verdict.why.some((w) => /League \/ probability|Character mixing|Limiting stats|Strategy enhanced|Rule 1|register the Score|DA optimisation|Last 5/.test(w)));
 }
 
 console.log('\nGoals ↓ approach flips register note');

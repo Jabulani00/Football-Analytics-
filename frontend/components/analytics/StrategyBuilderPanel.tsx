@@ -1,15 +1,16 @@
 import HollywoodFusionBrowser from '@/components/analytics/HollywoodFusionBrowser';
 import OddsFusionPanel from '@/components/analytics/OddsFusionPanel';
 import OddsPageOne from '@/components/analytics/OddsPageOne';
-import type { HollywoodPopularOddsState } from '@/hooks/useHollywoodPopularOdds';
+import { useHollywoodPopularOdds, type HollywoodPopularOddsState } from '@/hooks/useHollywoodPopularOdds';
 import type { BetSlipLeg } from '@/types/analytics';
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Platform } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import FixtureMeasurementPanel from '@/components/analytics/FixtureMeasurementPanel';
+import SkeletonStructureBoard from '@/components/analytics/SkeletonStructureBoard';
 import PowerDynamicCallSearch, { type PowerRuleValueDraft } from '@/components/match-detail/PowerDynamicCallSearch';
 import { callAspectById } from '@/utils/powerDynamicCallSearch';
 import { powerDynamicCall } from '@/utils/powerDynamicCalls';
@@ -18,22 +19,18 @@ import FilterDropdown from '@/components/shared/FilterDropdown';
 import PageControls, { PAGE_SIZE } from '@/components/shared/PageControls';
 import { useLiveCompetitionFeed, type LiveCompetition } from '@/hooks/useLiveCompetitions';
 import { useLiveFixtures } from '@/hooks/useLiveFixtures';
+import { useQueuedLeagueData, type LeagueDataNeed } from '@/hooks/useQueuedLeagueData';
 import { useSavedBuilderStrategies } from '@/hooks/useSavedBuilderStrategies';
 import {
   detectKind,
   fetchAllCompetitions,
-  fetchAllFixturesBetween,
   fetchBookmakers,
   fetchOddsMarkets,
-  fetchSeasonStandings,
-  seasonWindowUnix,
   type Fixture,
   type RawFixture,
 } from '@/services/oddAlerts';
 import { oddsPageOneBookmakerSlugs, oddsPageOneMarketFilters } from '@/services/oddsPageOne';
 import { TARGET_MARKETS, backtestTeam, targetMarket, type BacktestResult, type BacktestScope, type TargetMarket } from '@/utils/strategyBacktest';
-import { clientStaleTime } from '@/services/oddAlertsCachePolicy';
-import { buildLeagueStatsLive } from '@/services/statsBuilder';
 import { nextFixtureFor, normaliseTeam, type UpcomingLite } from '@/utils/statsGrading';
 import { charactersFromFixtures, charactersFromStats, colourTint, levelGlyph, type TeamCharacterRead } from '@/utils/statsCharacters';
 import { timeSpan } from '@/services/perfLog';
@@ -215,12 +212,22 @@ function singleFromCondition(c: Condition): Partial<SingleState> {
   };
 }
 
-export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, live }: {
+export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, live: liveProp }: {
   live: HollywoodPopularOddsState;
   selectedLegs?: readonly BetSlipLeg[];
   onToggleLeg: (leg: BetSlipLeg) => void;
 }) {
   const [oddsPage, setOddsPage] = useState<OddsPage | null>(null);
+  // Defer Hollywood feed until Odds Fusion is opened (avoids OOM on Strategy open).
+  const fusionLive = useHollywoodPopularOdds(oddsPage != null);
+  const live = oddsPage != null ? fusionLive : liveProp;
+  const queryClient = useQueryClient();
+  useEffect(() => () => {
+    // Drop Strategy season caches when leaving the panel so heap can reclaim.
+    void queryClient.removeQueries({ queryKey: ['strategy-export'] });
+    void queryClient.removeQueries({ queryKey: ['strategy-fixtures'] });
+    void queryClient.removeQueries({ queryKey: ['strategy-timing'] });
+  }, [queryClient]);
   const [pageOneBookmakerId, setPageOneBookmakerId] = useState<number | null>(null);
   const { width } = useWindowDimensions();
   const narrow = width < 720;
@@ -395,56 +402,38 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
       : ((teamsNeedFixtures || rfsNeedsFixtures) && fixtureCompIds.has(compId));
   };
   // Measure mode pulls exports only for the measure-capped leagues.
-  const needExportFor = (compId: number) => {
+  const needExportFor = useCallback((compId: number) => {
     if (measureNeedsExport) return fixtureCompIds.has(compId);
     return resultMode === 'teams' ? wantExport : wantExport && fixtureCompIds.has(compId);
-  };
-  const needTimingFor = (compId: number) => timingNeeded && fixtureCompIds.has(compId);
+  }, [measureNeedsExport, fixtureCompIds, resultMode, wantExport]);
+  const needTimingFor = useCallback(
+    (compId: number) => timingNeeded && fixtureCompIds.has(compId),
+    [timingNeeded, fixtureCompIds],
+  );
+  const needFixturesForCb = useCallback(
+    (compId: number) => needFixturesFor(compId),
+    // needFixturesFor closes over mode flags — list them explicitly
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [measureNeedsFixtures, resultMode, teamsNeedFixtures, wantBacktest, rfsNeedsFixtures, singleNeedsFixtures, parentNeedsFixtures, fixtureCompIds],
+  );
 
-  // ---- per-league data (reused engines; built only when a condition/mode needs it) ----
-  const exportResults = useQueries({
-    queries: liveLeagues.map((comp) => {
-      const { fromUnix, toUnix } = seasonWindowUnix(comp.season ?? '');
-      return {
-        queryKey: ['strategy-export', comp.id, comp.season] as const,
-        enabled: needExportFor(comp.id),
-        queryFn: ({ signal }: { signal: AbortSignal }) => buildLeagueStatsLive((o) => fetchAllFixturesBetween(o, signal), { competitionId: comp.id, fromUnix, toUnix, season: comp.season }),
-        staleTime: clientStaleTime('stats/season'),
-      };
-    }),
-  });
-  const fixtureResults = useQueries({
-    queries: liveLeagues.map((comp) => {
-      const { fromUnix, toUnix } = seasonWindowUnix(comp.season ?? '');
-      return {
-        queryKey: ['strategy-fixtures', comp.id, comp.season] as const,
-        enabled: needFixturesFor(comp.id),
-        queryFn: ({ signal }: { signal: AbortSignal }) => fetchAllFixturesBetween({ fromUnix, toUnix, competitions: String(comp.id), perPage: 250, maxPages: 8 }, signal),
-        staleTime: clientStaleTime('stats/season'),
-      };
-    }),
-  });
+  const leagueNeed = useCallback((comp: LiveCompetition): LeagueDataNeed => ({
+    export: needExportFor(comp.id),
+    fixtures: needFixturesForCb(comp.id),
+    timing: needTimingFor(comp.id) && comp.seasonId != null,
+  }), [needExportFor, needFixturesForCb, needTimingFor]);
 
-  const timingResults = useQueries({
-    queries: liveLeagues.map((comp) => ({
-      queryKey: ['strategy-timing', comp.id, comp.seasonId] as const,
-      enabled: needTimingFor(comp.id) && comp.seasonId != null,
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        fetchSeasonStandings(comp.seasonId as number, signal).then((rows) =>
-          rows.map((r) => ({ team: r.name, teamId: r.teamId, timing: r.timing })),
-        ),
-      staleTime: clientStaleTime('stats/season'),
-    })),
-  });
-
-  const exportSig = exportResults.map((r, i) => (r.data ? `${liveLeagues[i]?.id}:${r.dataUpdatedAt}` : '')).join('|');
-  const fixtureSig = fixtureResults.map((r, i) => (r.data ? `${liveLeagues[i]?.id}:${r.dataUpdatedAt}` : '')).join('|');
-  const timingSig = timingResults.map((r, i) => (r.data ? `${liveLeagues[i]?.id}:${r.dataUpdatedAt}` : '')).join('|');
+  // Progressive queue — full league coverage, bounded concurrency (no 2.6k observers).
+  const queued = useQueuedLeagueData(liveLeagues, leagueNeed);
 
   const bundles = useMemo<LeagueBundle[]>(
-    () => liveLeagues.map((comp, i) => ({ competition: comp.name, stats: exportResults[i]?.data, fixtures: fixtureResults[i]?.data, timing: timingResults[i]?.data })),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [liveLeagues, exportSig, fixtureSig, timingSig],
+    () => liveLeagues.map((comp) => ({
+      competition: comp.name,
+      stats: queued.exportsById.get(comp.id),
+      fixtures: queued.fixturesById.get(comp.id),
+      timing: queued.timingById.get(comp.id),
+    })),
+    [liveLeagues, queued.revision, queued.exportsById, queued.fixturesById, queued.timingById],
   );
 
   // Each team's canonical character (Overall · Full time · all-games, Method 1),
@@ -475,17 +464,12 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
   // Season fixtures per league + a name→id map, for the Teams-mode backtest.
   const fixturesByComp = useMemo(() => {
     const m = new Map<number, RawFixture[]>();
-    liveLeagues.forEach((comp, i) => { const fx = fixtureResults[i]?.data; if (fx) m.set(comp.id, fx); });
+    for (const [id, fx] of queued.fixturesById) m.set(id, fx);
     return m;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveLeagues, fixtureSig]);
+  }, [queued.fixturesById, queued.revision]);
   const compIdByName = useMemo(() => new Map(liveLeagues.map((l) => [l.name, l.id] as const)), [liveLeagues]);
 
-  const pendingLeagues = liveLeagues.filter((comp, i) => (
-    (needExportFor(comp.id) && exportResults[i]?.isPending)
-    || (needFixturesFor(comp.id) && fixtureResults[i]?.isPending)
-    || (needTimingFor(comp.id) && comp.seasonId != null && timingResults[i]?.isPending)
-  )).length;
+  const pendingLeagues = queued.pendingCount;
   const loading = feed.loading || pendingLeagues > 0;
 
   // ---- child strategy: restrict to the parent's qualifying teams ----
@@ -822,6 +806,10 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
         </Text>
       </View>
 
+      {/* Skeleton map — always visible so every Strategy call keeps the sheet structure in sight.
+          Open Measure · probability and tap a fixture for the live-filled board. */}
+      <SkeletonStructureBoard compact />
+
       {/* League scope — what the builder is calling: active leagues (upcoming
           fixtures) and how many are in progress, plus the bounded scan set. */}
       <View style={styles.scopeStrip}>
@@ -863,7 +851,7 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
       </View>
       <Text style={styles.callHint}>
         {callMode === 'measure'
-          ? 'Measure — probability checker for upcoming fixtures. Seven peg graders award points (system defaults or your own). Does not change Peg / Single listing.'
+          ? 'Measure — Skeleton live board for upcoming fixtures. Full-time Rule 1 · Left Tools (M1/M2) · Right Strategy · register the Score · Peg. Does not change Peg / Single listing.'
           : callMode === 'peg'
           ? 'Peg — the graded strategy: combine several rules (AND / OR) on the combined-list grades. Open a qualifying team to see its last 5 · 8 · 10 · 15 · 20 results and how it did on the stat.'
           : callMode === 'combo'
@@ -880,8 +868,8 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
       {callMode === 'measure' ? (
         <FixtureMeasurementPanel
           fixtures={up.fixtures.filter((fx) => fixtureCompIds.has(fx.competition.id))}
-          bundles={bundles}
-          loading={up.loading || exportResults.some((r) => r.isLoading || r.isFetching)}
+          bundles={bundles.filter((b) => b.stats)}
+          loading={up.loading || queued.fetching}
           narrow={narrow}
         />
       ) : callMode === 'peg' ? (
@@ -1116,7 +1104,9 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
       <View style={styles.statusRow}>
         {loading || (resultMode === 'fixtures' && up.loading) ? (
           <><ActivityIndicator size="small" color={theme.accentGreen} /><Text style={styles.statusMuted}>{pendingLeagues > 0
-            ? `Loading data for ${pendingLeagues} ${pendingLeagues === 1 ? 'league' : 'leagues'}…`
+            ? (queued.exportTotal > 0
+              ? `Loading league stats ${queued.exportDone}/${queued.exportTotal} · ${pendingLeagues} in queue…`
+              : `Loading data for ${pendingLeagues} ${pendingLeagues === 1 ? 'league' : 'leagues'}…`)
             : feed.loading ? 'Loading the league list…' : 'Loading upcoming fixtures…'}</Text></>
         ) : resultMode === 'teams' ? (
           scoringCount > 0
