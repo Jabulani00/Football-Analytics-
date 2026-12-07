@@ -7,67 +7,39 @@ import type { LiveCompetitionFeed } from '@/hooks/useLiveCompetitions';
 import { huntStoreFromEnv } from '@/services/huntStore';
 import { fetchBetwayHunt } from '@/services/betwayHunt';
 import type { OddAlertsBookmaker, OddAlertsOddsMarket } from '@/services/oddAlerts';
+import { isThreeWayMarket, opposingPairs, type BookFixture, type Price } from '@/services/bookmakerClassification';
 import {
-  assessMarketOpinion,
-  buildOddsPageOneAnalysis,
+  rankBookmakerPrices,
   buildOddsPageOneFixturesWithFallback,
   confirmedHollywoodFixtureIds,
   confirmedBetwayFixtureIds,
   filterOddsPageOneFixtures,
   oddsPageOneMarketFilters,
   oddsPageOneLocationOptions,
-  parseOddAlertsModelProbability,
-  type OpinionSelection,
-  type ParsedOddAlertsModelProbability,
 } from '@/services/oddsPageOne';
-import type { BookFixture } from '@/services/bookmakerClassification';
 import { fonts, spacing, theme } from '@/styles/theme';
 
 type MarketView = 'all' | 'three_way' | 'opposing';
-const STATUS = {
-  agree: 'Agree - alignment / comfort',
-  disagree: 'Disagree - opportunity to investigate',
-  no_preference: 'No preferred choice - price difference is below 0.30',
-  no_model: 'MM unavailable - no agreement conclusion',
-  model_tie: 'MM probabilities are tied - no agreement conclusion',
-  unavailable: 'Unavailable - all compared prices must be open and valid',
-};
 const time = (value: string | null) => value && Number.isFinite(Date.parse(value))
   ? new Date(value).toLocaleString()
   : 'Time unavailable';
 
-function Opinion({ title, selections, teamPair = false }: {
-  title: string; selections: OpinionSelection[]; teamPair?: boolean;
+function BookmakerPriceOrder({ title, selections, teamPair = false }: {
+  title: string; selections: readonly Price[]; teamPair?: boolean;
 }) {
-  const result = assessMarketOpinion(selections);
-  const bookTied = result.bookOrder.length > 1 && selections.find(s => s.name === result.bookOrder[0])?.price.odds
-    === selections.find(s => s.name === result.bookOrder[1])?.price.odds;
+  const ranking = rankBookmakerPrices(selections);
   return <View style={styles.analysis}>
     <Text style={styles.heading}>{title}</Text>
-    {selections.map(s => <Text style={styles.text} key={s.name}>
-      {s.name}: website {s.price.odds == null ? 'unavailable' : `${s.price.odds}${!s.price.open ? ' (closed)' : ''}`}; MM {s.probability != null && Number.isFinite(s.probability)
-        && s.probability >= 0 && s.probability <= 1 ? `${(s.probability * 100).toFixed(2)}%` : 'unavailable'}
+    {selections.map((selection, index) => <Text style={styles.text} key={`${selection.name}-${index}`}>
+      {selection.name}: website {selection.odds == null ? 'unavailable' : `${selection.odds}${!selection.open ? ' (closed)' : ''}`}
     </Text>)}
-    {result.bookOrder.length > 0 ? <Text style={styles.text}>
-      {bookTied ? 'Bookie prices are tied; no T1/T2 allocation.' : teamPair
-        ? `Bookie T1: ${result.bookOrder[0]}; Bookie T2: ${result.bookOrder[1]}`
-        : `Bookie order (shortest first): ${result.bookOrder.join(' > ')}`}
-    </Text> : null}
-    <Text style={styles.text}>{result.machineOrder.length ? teamPair
-      ? `MM T1: ${result.machineOrder[0]}; MM T2: ${result.machineOrder[1]}`
-      : `MM order (highest probability first): ${result.machineOrder.join(' > ')}`
-      : 'MM T1/T2: unavailable or tied'}</Text>
-    <Text style={[styles.heading, result.status === 'agree' && styles.agree]}>{STATUS[result.status]}</Text>
+    {ranking ? <Text style={styles.text}>
+      {ranking.tied ? 'Bookie prices are tied; no T1/T2 allocation.' : teamPair
+        ? `Bookie T1: ${ranking.order[0]}; Bookie T2: ${ranking.order[1]}`
+        : `Bookie order (shortest first): ${ranking.order.join(' > ')}`}
+    </Text> : <Text style={styles.text}>Unavailable - all compared prices must be open and valid.</Text>}
+    {ranking?.noClearChoice ? <Text style={styles.text}>No preferred choice - price difference is below 0.30.</Text> : null}
   </View>;
-}
-
-function modelStatusMessage(parsed: ParsedOddAlertsModelProbability | undefined): string {
-  if (!parsed) return 'OddAlerts model probability was not included in this fixture row.';
-  if (parsed.state === 'missing_probability') return 'OddAlerts returned no probability payload for this fixture.';
-  if (parsed.state === 'invalid_probability') return 'OddAlerts probabilities are invalid or incomplete for Home, Draw, or Away.';
-  return parsed.unavailableMarkets.length
-    ? `Valid Home/Draw/Away probabilities loaded. Model markets unavailable: ${parsed.unavailableMarkets.join(', ')}.`
-    : 'Valid OddAlerts Home/Draw/Away probabilities loaded.';
 }
 
 export default function OddsPageOne({
@@ -94,7 +66,6 @@ export default function OddsPageOne({
   onSelectBookmaker: (id: number | null) => void;
 }) {
   const [marketView, setMarketView] = useState<MarketView>('all');
-  const [agreement, setAgreement] = useState('');
   const [countryFilter, setCountryFilter] = useState('');
   const [competitionFilter, setCompetitionFilter] = useState('');
   const marketFilterCount = useMemo(
@@ -118,26 +89,6 @@ export default function OddsPageOne({
   const locationFiltered = useMemo(
     () => filterOddsPageOneFixtures(fixtures, selectedCountry, selectedCompetition),
     [fixtures, selectedCountry, selectedCompetition],
-  );
-  const modelResults = useMemo(() => {
-    const result = new Map<number, ParsedOddAlertsModelProbability>();
-    for (const fixture of feed.fixtures) {
-      result.set(fixture.id, parseOddAlertsModelProbability(fixture.probability));
-    }
-    return result;
-  }, [feed.fixtures]);
-  const analyses = useMemo(() => new Map(fixtures.map((fixture) => {
-    const parsed = modelResults.get(Number(fixture.id));
-    return [
-      fixture.id,
-      buildOddsPageOneAnalysis(fixture, parsed?.state === 'available' ? parsed.model : null),
-    ] as const;
-  })), [fixtures, modelResults]);
-  const availableModelCount = locationFiltered.filter((fixture) =>
-    modelResults.get(Number(fixture.id))?.state === 'available',
-  ).length;
-  const filtered = locationFiltered.filter((fixture) =>
-    !agreement || assessMarketOpinion(analyses.get(fixture.id)?.teams ?? []).status === agreement,
   );
   const listing = useQuery({
     queryKey: ['odds-page-one', 'hollywood-current-listing'],
@@ -241,28 +192,18 @@ export default function OddsPageOne({
     {feedReady && !feed.loading && !feed.error && !feed.fetchedAt
       ? <Text style={styles.text}>Waiting for the OddAlerts fixture scan to start.</Text>
       : null}
-    <Text style={styles.text}>Website-price classifications and MM (your model) versus bookmaker choices. Home/away categories exclude the draw. Bookie T1 is the shorter-priced team; MM T1 has the higher model probability.</Text>
-    <Text style={styles.text}>The 0.30 preference rule is separate from the small/big gap boundary. A shorter price still defines Bookie T1 when the gap is below 0.30, but there is no preferred choice. Three-way markets compare the two shortest prices for preference and include the draw in agreement. Disagreement is a difference of opinion, not proof of value.</Text>
+    <Text style={styles.text}>Bookmaker price classifications and fixture availability. Home/away categories exclude the draw. Bookie T1 is the shorter-priced team; Bookie T2 is the longer-priced team.</Text>
+    <Text style={styles.text}>The 0.30 preference rule is separate from the small/big gap boundary. A shorter price still defines Bookie T1 below a 0.30 gap, but there is no preferred choice. These classifications describe bookmaker prices; they are not a prediction or proof of value.</Text>
     <View style={styles.controls}>
       <FilterDropdown label="Betting markets" value={marketView} onChange={v => setMarketView(v as MarketView)}
         options={[{ value: 'all', label: 'Three-way and opposing markets' }, { value: 'three_way', label: 'Three-way markets' }, { value: 'opposing', label: 'Opposing markets' }]} />
-      <FilterDropdown label="Home/away MM vs bookie" value={agreement} onChange={setAgreement}
-        options={[{ value: '', label: 'All comparisons' }, { value: 'agree', label: 'Agree - alignment / comfort' },
-          { value: 'disagree', label: 'Disagree - investigate opportunity' }, { value: 'no_preference', label: 'No preferred choice' },
-          { value: 'no_model', label: 'MM unavailable' }, { value: 'model_tie', label: 'MM tied' }, { value: 'unavailable', label: 'Prices unavailable' }]} />
     </View>
-    <Text style={styles.text}>{filtered.length} of {locationFiltered.length} fixtures match the comparison filter. Additional classification filters apply below.</Text>
-    {feedReady && feed.fetchedAt && locationFiltered.length > 0 ? <Text style={styles.text}>
-      OddAlerts MM coverage: {availableModelCount} of {locationFiltered.length} fixtures have valid 1X2 probabilities.
-    </Text> : null}
-    <BookmakerFixtures key={bookmaker?.id ?? 'no-bookmaker'} fixtures={filtered} showLocationFilters={false}
+    <BookmakerFixtures key={bookmaker?.id ?? 'no-bookmaker'} fixtures={locationFiltered} showLocationFilters={false}
       readOnlyPrices observationLabel="OddAlerts feed request started"
       marketView={marketView}
-      renderFixtureAnalysis={fixture => {
-        const analysis = analyses.get(fixture.id);
-        const modelStatus = modelStatusMessage(modelResults.get(Number(fixture.id)));
+      renderFixtureStatus={fixture => {
         const hasHollywoodMatch = hollywoodFixtureIds.has(Number(fixture.id));
-        return analysis ? <>
+        return <>
           <Text style={styles.text}>{fixture.bookmaker !== bookmaker?.name
             ? `Fallback odds source: ${fixture.bookmaker}. ${bookmaker?.name ?? 'Preferred bookmaker'} has no supported prices for this fixture.`
             : fixture.markets.some(market => market.selections.some(selection => selection.open && selection.odds != null))
@@ -283,11 +224,24 @@ export default function OddsPageOne({
                 ? '✓ Confirmed in the fresh Hollywood pulled-fixture listing.'
                 : 'No fresh Hollywood pulled-fixture match confirmed.'}
           </Text>
-          <Text style={styles.text}>OddAlerts MM status: {modelStatus}</Text>
-          <Opinion title="Home/away MM and Bookie T1/T2" selections={analysis.teams} teamPair />
-          {analysis.markets.filter(m => marketView === 'all' || (marketView === 'three_way' ? m.selections.length === 3 : m.selections.length === 2))
-            .map(m => <Opinion key={m.title} title={m.title} selections={m.selections} />)}
-        </> : null;
+          <BookmakerPriceOrder
+            title="Home/away Bookie T1/T2"
+            selections={[fixture.home, fixture.away]}
+            teamPair
+          />
+          {fixture.markets.filter(market => marketView === 'all'
+            ? isThreeWayMarket(market) || opposingPairs(market).length > 0
+            : marketView === 'three_way'
+              ? isThreeWayMarket(market)
+              : opposingPairs(market).length > 0)
+            .map(market => <BookmakerPriceOrder
+              key={`${market.id}-${market.line ?? ''}`}
+              title={market.line == null || market.name.includes(String(market.line))
+                ? market.name
+                : `${market.name} / ${market.line}`}
+              selections={market.selections}
+            />)}
+        </>;
       }} />
   </View>;
 }
@@ -297,7 +251,6 @@ const styles = StyleSheet.create({
   heading: { color: theme.textPrimary, fontFamily: fonts.bodySemiBold, fontSize: 13 },
   text: { color: theme.textMuted, fontFamily: fonts.body, fontSize: 12, lineHeight: 20 },
   analysis: { gap: spacing.xs, paddingVertical: spacing.sm, borderTopWidth: 1, borderColor: theme.border },
-  agree: { color: theme.accentGreen },
   error: { color: theme.loss, fontFamily: fonts.body, fontSize: 12, lineHeight: 20 },
   hollywoodConfirmed: { color: theme.accentGreen, fontFamily: fonts.bodySemiBold, fontSize: 12, lineHeight: 20 },
   loading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },

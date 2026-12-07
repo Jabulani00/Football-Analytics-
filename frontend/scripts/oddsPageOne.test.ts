@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
 import {
-  assessMarketOpinion,
-  buildOddsPageOneAnalysis,
   buildOddsPageOneFixtures,
   buildOddsPageOneFixturesWithFallback,
   oddsPageOneBookmakerSlugs,
@@ -11,12 +9,28 @@ import {
   oddsPageOneMarketFilters,
   oddsPageOneLocationOptions,
   parseOddAlertsModelProbability,
-  type OpinionSelection,
+  rankBookmakerPrices,
 } from '../services/oddsPageOne';
 import type { HwEventRow } from '../services/hollywoodHunt';
 import type { BetwayEvent } from '../services/betwayHunt';
 import type { OddAlertsBookmaker, OddAlertsOddsMarket, RawFixture } from '../services/oddAlerts';
-const s = (name: string, odds: number, probability: number | null, open = true): OpinionSelection => ({ name, price: { name, odds, open }, probability });
+const price = (name: string, odds: number, open = true) => ({ name, odds, open });
+
+assert.deepEqual(rankBookmakerPrices([price('Home', 2), price('Away', 3)]), {
+  order: ['Home', 'Away'], tied: false, noClearChoice: false,
+});
+assert.equal(rankBookmakerPrices([price('Home', 2), price('Away', 2.29)])?.noClearChoice, true);
+assert.equal(rankBookmakerPrices([price('Home', 2), price('Away', 2.3)])?.noClearChoice, false);
+assert.deepEqual(rankBookmakerPrices([price('Home', 2), price('Away', 2)]), {
+  order: ['Home', 'Away'], tied: true, noClearChoice: true,
+});
+assert.equal(rankBookmakerPrices([price('Home', 2, false), price('Away', 3)]), null);
+assert.equal(rankBookmakerPrices([price('Home', Number.NaN), price('Away', 3)]), null);
+assert.equal(rankBookmakerPrices([price('Home', 2), price('home', 3)]), null);
+assert.deepEqual(rankBookmakerPrices([price('Home', 3), price('Draw', 2), price('Away', 4)]), {
+  order: ['Draw', 'Home', 'Away'], tied: false, noClearChoice: false,
+});
+
 const parsedProbability = parseOddAlertsModelProbability({
   home_win: 55.91, draw: 22.44, away_win: 21.65, btts: 60.44, o05: 93.06, o15: 80.17, o25: 58.21, o35: 36.03,
 });
@@ -39,24 +53,7 @@ if (partialProbability.state === 'available') {
 assert.equal(parseOddAlertsModelProbability(undefined).state, 'missing_probability');
 assert.equal(parseOddAlertsModelProbability({ home_win: 55, away_win: 22 }).state, 'invalid_probability');
 assert.equal(parseOddAlertsModelProbability({ home_win: 101, draw: 0, away_win: 0 }).state, 'invalid_probability');
-assert.equal(assessMarketOpinion([s('Home', 2, .6), s('Away', 3, .4)]).status, 'agree');
-assert.equal(assessMarketOpinion([s('Home', 2, .4), s('Away', 3, .6)]).status, 'disagree');
-assert.equal(assessMarketOpinion([s('Home', 2, .6), s('Away', 2.29, .4)]).status, 'no_preference');
-assert.equal(assessMarketOpinion([s('Home', 2, .6), s('Away', 2.3, .4)]).status, 'agree');
-assert.equal(assessMarketOpinion([s('Home', 2, .6), s('Away', 2.299999, .4)]).status, 'no_preference');
-assert.equal(assessMarketOpinion([s('Home', 2, null), s('Away', 3, null)]).status, 'no_model');
-assert.equal(assessMarketOpinion([s('Home', 2, .5), s('Away', 3, .5)]).status, 'model_tie');
-assert.equal(assessMarketOpinion([s('Home', 2, .6, false), s('Away', 3, .4)]).status, 'unavailable');
-assert.equal(assessMarketOpinion([s('Home', NaN, .6), s('Away', 3, .4)]).status, 'unavailable');
-assert.equal(assessMarketOpinion([s('Home', 2, Infinity), s('Away', 3, .4)]).status, 'no_model');
-assert.equal(assessMarketOpinion([s('Home', 2, 1.1), s('Away', 3, -.1)]).status, 'no_model');
-assert.equal(assessMarketOpinion([s('Home', 2, .6), s('Home', 3, .4)]).status, 'unavailable');
-const draw = assessMarketOpinion([s('Home', 3, .2), s('Draw', 2, .6), s('Away', 4, .2)]);
-assert.equal(draw.status, 'agree'); assert.equal(draw.bookOrder[0], 'Draw');
-assert.equal(assessMarketOpinion([s('Home', 2, .2), s('Draw', 2.2, .6), s('Away', 6, .2)]).status, 'no_preference');
-assert.equal(assessMarketOpinion([s('Over 2.5', 2.5, .7), s('Under 2.5', 1.6, .3)]).status, 'disagree');
-assert.equal(assessMarketOpinion([s('Home', 2, .5), s('Away', 2, .5)]).status, 'no_preference');
-console.log('Odds Page 1 opinion tests passed: agreement, disagreement, exact preference boundary, missing/invalid/tied model, closed prices, three-way draw and opposing markets');
+console.log('Odds Page 1 bookmaker ranking and probability parsing tests passed');
 
 const bookmaker: OddAlertsBookmaker = { id: 8, name: 'Betway', slug: 'betway' };
 const otherBookmaker: OddAlertsBookmaker = { id: 47, name: 'Pinnacle', slug: 'pinnacle' };
@@ -106,16 +103,6 @@ const rawFixture: RawFixture = {
     pinnacle: {
       markets: { ft_result: { home: 2.0, draw: 3.5, away: 3.6 } },
     },
-  },
-  probability: {
-    home_win: 55,
-    draw: 23,
-    away_win: 22,
-    btts: 60,
-    o05: 95,
-    o15: 82,
-    o25: 58,
-    o35: 35,
   },
   is_friendly: false,
   is_cup: false,
@@ -188,17 +175,6 @@ assert.deepEqual(
   filterOddsPageOneFixtures(locationFixtures, '', '').map(({ id }) => id),
   ['101', '102', '103'],
 );
-const parsed = parseOddAlertsModelProbability(rawFixture.probability);
-assert.equal(parsed.state, 'available');
-if (parsed.state === 'available') {
-  const analysis = buildOddsPageOneAnalysis(pageOneFixtures[0], parsed.model);
-  assert.equal(analysis.teams[0].probability, 0.55);
-  assert.equal(analysis.markets.length, 3);
-  assert.equal(analysis.markets.find((market) => market.title === 'Full Time Result')?.selections[1].name, 'Draw');
-  assert.equal(analysis.markets.find((market) => market.title === 'Both Teams to Score')?.selections[0].probability, 0.6);
-  assert.ok(analysis.markets.some((market) => market.selections.some((selection) => selection.name === 'Over 2.5')));
-}
-
 const currentHollywoodEvent: HwEventRow = {
   event_id: 501,
   source_id: 'sr:match:501',

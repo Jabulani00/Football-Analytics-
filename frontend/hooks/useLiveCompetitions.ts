@@ -134,7 +134,7 @@ export function useLiveCompetitionFeed(
       days,
       maxPages: ACTIVE_FEED_MAX_PAGES,
       ...(options.odds ? {
-        include: 'probability,odds',
+        include: 'odds',
         bookmakers: bookmakerSlug,
         markets: marketFilters.join(','),
         oddsType,
