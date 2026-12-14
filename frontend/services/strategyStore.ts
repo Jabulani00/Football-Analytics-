@@ -1,3 +1,4 @@
+import { restoreOddsPageOneFilters } from './oddsPageOneFilters';
 /**
  * Cloud persistence for the Strategy Builder's saved strategies.
  *
@@ -37,6 +38,7 @@ export type BuilderStrategyRow = {
 export function rowToSaved(row: BuilderStrategyRow): SavedStrategy {
   const raw = row.config;
   const config: SavedStrategyConfig = {
+    oddsFilters: raw?.oddsFilters ? restoreOddsPageOneFilters(raw.oddsFilters) : undefined,
     conditions: Array.isArray(raw?.conditions) ? raw.conditions : [],
     logic: raw?.logic === 'or' ? 'or' : 'and',
     resultMode: raw?.resultMode === 'fixtures' ? 'fixtures' : 'teams',

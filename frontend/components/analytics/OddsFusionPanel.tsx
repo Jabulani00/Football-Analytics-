@@ -29,6 +29,7 @@ type DisplayRow = {
   book: string;
   market: string;
   odds: number;
+  vigiOdds: number | null;
   /** Null when we hold no model for the fixture — shown as "—", never as 0%. */
   edge: number | null;
   /** Agreement between our model and the book, when both are known. */
@@ -72,6 +73,7 @@ function fromMarket(row: MarketRow, i: number): DisplayRow {
     book: 'Hollywoodbets',
     market: `${row.marketName} — ${row.selection}`,
     odds: row.decimal,
+    vigiOdds: row.vigiOdds,
     edge: row.edgePct,
     agreement: row.agreement,
     ruleSummary: null,
@@ -112,6 +114,7 @@ function fromFusion(row: FusionRow): DisplayRow {
     book: 'Hollywoodbets',
     market: `1X2 — ${PICK_LABEL[row.pick]}`,
     odds: row.decimal[key],
+    vigiOdds: row.vigiOdds[key],
     edge: row.edgePct,
     agreement: row.agreement,
     ruleSummary: null,
@@ -248,6 +251,10 @@ export default function OddsFusionPanel({
       <Text style={styles.sourceNote}>
         Showing {shown.visibleFixtureCount} of {shown.fixtureCount} matching fixtures / {shown.selectionCount} selections
       </Text>
+      <Text style={styles.sourceNote}>
+        Vigi odds remove the margin from a complete Home/Draw/Away market by normalizing its implied
+        probabilities to 100%, then inverting them. They are fair-price references, not offered odds.
+      </Text>
       {!live.loading && rows.length === 0 ? <Text style={styles.sourceNote}>
         {live.tournamentId == null ? 'Choose a country and competition above.'
           : live.error ? 'Prices are unavailable. Use Refresh to retry.'
@@ -262,6 +269,7 @@ export default function OddsFusionPanel({
           <Text style={styles.hCell}>Book</Text>
           <Text style={styles.hCell}>Market</Text>
           <Text style={styles.hCell}>Odds</Text>
+          <Text style={styles.hCell}>Vigi Odds</Text>
           <Text style={styles.hCell}>Edge</Text>
         </View>
         {rows.map((row) => (
@@ -286,6 +294,9 @@ export default function OddsFusionPanel({
             <Text style={styles.dCell}>{row.book}</Text>
             <Text style={styles.dCell}>{row.market}</Text>
             <Text style={[styles.dCell, styles.odds]}>{row.odds.toFixed(2)}</Text>
+            <Text style={[styles.dCell, styles.vigiOdds]}>
+              {row.vigiOdds == null ? '—' : row.vigiOdds.toFixed(2)}
+            </Text>
             <View style={[styles.dCell, styles.edgeCell]}>
               {row.edge == null ? (
                 <Text style={[styles.edge, styles.edgeNone]}>—</Text>
@@ -423,7 +434,7 @@ export default function OddsFusionPanel({
         </Text>
       ) : null}
 
-      <SectionLabel style={styles.compareTitle}>Hollywood to Pinnacle Exact Selection Matches</SectionLabel>
+      <SectionLabel style={styles.compareTitle}>Hollywood ↔ Pinnacle Exact Selection Matches</SectionLabel>
       <Text style={styles.snapshotNote}>
         Fixture IDs are associated first; this list includes only the same outcome, market, period,
         and line when the provider kickoff is within 5 minutes. Pinnacle prices are closing-mode
@@ -435,18 +446,18 @@ export default function OddsFusionPanel({
             <View key={match.id} style={styles.comparisonCard}>
               <Text style={styles.comparisonFixture}>{match.fixture}</Text>
               <Text style={styles.comparisonMarket}>
-                {match.market} - {match.selection}
+                {match.market} — {match.selection}
               </Text>
               <Text style={styles.comparisonPrices}>
-                Hollywoodbets @ {match.hollywoodOdds.toFixed(2)} | Pinnacle closing-mode @ {match.pinnacleOdds.toFixed(2)}
+                Hollywoodbets @ {match.hollywoodOdds.toFixed(2)} · Pinnacle closing-mode @ {match.pinnacleOdds.toFixed(2)}
               </Text>
               <Text style={styles.comparisonMarket}>
-                OddAlerts fixture ID {match.oddAlertsFixtureId} | kickoff difference {match.kickoffDeltaSeconds}s
+                OddAlerts fixture ID {match.oddAlertsFixtureId} · kickoff difference {match.kickoffDeltaSeconds}s
               </Text>
               <Text style={styles.comparisonMarket}>
                 Pinnacle snapshot received {formatCapturedAt(match.capturedAt)}
                 {match.providerUpdatedAt
-                  ? ` | provider timestamp ${formatCapturedAt(match.providerUpdatedAt)}`
+                  ? ` · provider timestamp ${formatCapturedAt(match.providerUpdatedAt)}`
                   : ''}
               </Text>
             </View>
@@ -656,6 +667,11 @@ const styles = StyleSheet.create({
     fontFamily: fonts.display,
     fontSize: 14,
     color: theme.accentBlue,
+  },
+  vigiOdds: {
+    fontFamily: fonts.display,
+    fontSize: 13,
+    color: theme.textPrimary,
   },
   edge: {
     fontFamily: fonts.bodySemiBold,

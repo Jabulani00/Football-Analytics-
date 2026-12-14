@@ -1,3 +1,4 @@
+import { defaultOddsPageOneFilters, restoreOddsPageOneFilters } from '@/services/oddsPageOneFilters';
 import HollywoodFusionBrowser from '@/components/analytics/HollywoodFusionBrowser';
 import OddsFusionPanel from '@/components/analytics/OddsFusionPanel';
 import OddsPageOne from '@/components/analytics/OddsPageOne';
@@ -228,7 +229,9 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
     void queryClient.removeQueries({ queryKey: ['strategy-fixtures'] });
     void queryClient.removeQueries({ queryKey: ['strategy-timing'] });
   }, [queryClient]);
-  const [pageOneBookmakerId, setPageOneBookmakerId] = useState<number | null>(null);
+  const [oddsFilters, setOddsFilters] = useState(defaultOddsPageOneFilters);
+  const pageOneBookmakerId = oddsFilters.bookmakerId;
+  const setPageOneBookmakerId = (bookmakerId: number | null) => setOddsFilters((current) => ({ ...current, bookmakerId }));
   const { width } = useWindowDimensions();
   const narrow = width < 720;
   const wide = width >= 1024;
@@ -639,10 +642,11 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
   };
   const removeCondition = (id: string) => { setConditions((cur) => cur.filter((c) => c.id !== id)); setActiveId(null); };
   const toggleNot = (id: string) => { setConditions((cur) => cur.map((c) => (c.id === id ? { ...c, not: !c.not } : c))); setActiveId(null); };
-  const clearAll = () => { setConditions([]); setChildOfId(null); setFLeague(ALL); setFDimension(ALL); setFColor(ALL); setFMinGames(0); setFMinMatch(0); setFGroup(ALL); setFColumn(ALL); setFLetter(ALL); setFSource(ALL); setFDominance(ALL); setActiveId(null); };
+  const clearAll = () => { setOddsFilters(defaultOddsPageOneFilters()); setConditions([]); setChildOfId(null); setFLeague(ALL); setFDimension(ALL); setFColor(ALL); setFMinGames(0); setFMinMatch(0); setFGroup(ALL); setFColumn(ALL); setFLetter(ALL); setFSource(ALL); setFDominance(ALL); setActiveId(null); };
 
   // One-click preset: set logic + conditions (each with its own period), then recompute live.
   const applyPreset = (p: StrategyPreset) => {
+    setOddsFilters(defaultOddsPageOneFilters());
     setBuildMode('combined');
     setLogic(p.logic);
     setConditions(p.conditions.map((c) => ({ id: `c${(CONDITION_SEQ += 1)}`, dimensionId: c.dimensionId, period: p.period, methodId: c.methodId, options: { ...c.options }, side: 'either' as FixtureSide })));
@@ -657,7 +661,7 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
     const conds = callMode === 'single' ? (single.methodId ? [makeSingleCondition(single)] : []) : conditions;
     if (!conds.length) return null;
     const kind: 'peg' | 'single' | 'combo' = callMode === 'single' ? 'single' : callMode === 'combo' ? 'combo' : 'peg';
-    return buildStrategyConfig({ conditions: conds, logic, resultMode, kind, parentId: childOfId });
+    return buildStrategyConfig({ conditions: conds, logic, resultMode, kind, parentId: childOfId, oddsFilters });
   };
   const editingSaved = saved.find((s) => s.id === activeId);
   // Save the current build, never its results. 'update' edits the open strategy in
@@ -687,6 +691,7 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
   // Replay a saved strategy: restore the build and let the live engines recompute.
   const loadStrategy = (s: SavedStrategy) => {
     const cfg = s.config;
+    setOddsFilters(restoreOddsPageOneFilters(cfg.oddsFilters));
     setChildOfId(cfg.parentId ?? null);
     resetFilters();
     setActiveId(s.id);
@@ -707,6 +712,7 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
   // Build a CHILD of a saved strategy: a fresh build whose teams will be restricted
   // to the parent's qualifiers. The user picks the call type and stats for the child.
   const addChild = (parent: SavedStrategy) => {
+    setOddsFilters(defaultOddsPageOneFilters());
     setChildOfId(parent.id);
     setConditions([]); setActiveId(null); setSaving(false);
     setDraftName(`${parent.name} → child`); setDraftNote('');
@@ -777,6 +783,8 @@ export default function StrategyBuilderPanel({ selectedLegs = [], onToggleLeg, l
             {oddsPage === 'page2' ? <HollywoodFusionBrowser live={live} /> : null}
             {oddsPage === 'page1'
               ? <OddsPageOne
+                  oddsFilters={oddsFilters}
+                  onOddsFiltersChange={setOddsFilters}
                   feed={feed}
                   feedReady={pageOneFeedReady}
                   bookmaker={selectedPageOneBookmaker}

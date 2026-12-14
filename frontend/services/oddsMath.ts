@@ -19,11 +19,25 @@ export function devig1x2(
   draw: number,
   away: number,
 ): { home: number; draw: number; away: number } | null {
-  if (home <= 0 || draw <= 0 || away <= 0) return null;
+  if (![home, draw, away].every((price) => Number.isFinite(price) && price >= 1)) return null;
   const raw = [1 / home, 1 / draw, 1 / away];
   const total = raw[0] + raw[1] + raw[2];
-  if (total <= 0) return null;
+  if (!Number.isFinite(total) || total <= 0) return null;
   return { home: raw[0] / total, draw: raw[1] / total, away: raw[2] / total };
+}
+
+/** Convert a normalized no-vig probability into its fair decimal price. */
+export function vigiOddsFromFairProbability(fairProbability: number | null): number | null {
+  if (
+    fairProbability == null ||
+    !Number.isFinite(fairProbability) ||
+    fairProbability <= 0 ||
+    fairProbability > 1
+  ) {
+    return null;
+  }
+  const odds = 1 / fairProbability;
+  return Number.isFinite(odds) ? odds : null;
 }
 
 /** De-vig a two-way (yes/no) market to the 'yes' probability. */

@@ -5,6 +5,7 @@ import {
   type BookMarket,
   type Price,
 } from './bookmakerClassification';
+import { devig1x2 } from './oddsMath';
 import type { ModelProbs } from './hollywoodFusion';
 import type { HwEventRow } from './hollywoodHunt';
 import { snapshotFromEventRows } from './hollywoodHunt';
@@ -43,6 +44,74 @@ export function filterOddsPageOneFixtures(
   return fixtures.filter((fixture) =>
     (!country || fixture.country.trim() === country)
     && (!competition || fixture.competition.trim() === competition),
+  );
+}
+
+export type PinnacleValueAssessment = {
+  outcome: 'home' | 'draw' | 'away';
+  selection: string;
+  valuePct: number;
+};
+
+function isUsablePrice(price: Price): price is Price & { odds: number } {
+  return price.open && price.odds != null && Number.isFinite(price.odds) && price.odds >= 1;
+}
+
+export function hasOddsPageOnePrices(fixture: BookFixture): boolean {
+  return fixture.markets.some((market) => market.selections.some(isUsablePrice));
+}
+
+function uniqueFullTimeResult(fixture: BookFixture): boolean {
+  return fixture.markets.filter((market) =>
+    isFullTimeResult(market) && isThreeWayMarket(market),
+  ).length === 1;
+}
+
+/** Best expected-return percentage against a complete, no-vig Pinnacle 1X2 market. */
+export function pinnacleValueForFixture(
+  offer: BookFixture,
+  pinnacle: BookFixture | null | undefined,
+): PinnacleValueAssessment | null {
+  if (!pinnacle || offer.id !== pinnacle.id ||
+    !uniqueFullTimeResult(offer) || !uniqueFullTimeResult(pinnacle) ||
+    !isUsablePrice(pinnacle.home) || !isUsablePrice(pinnacle.draw) ||
+    !isUsablePrice(pinnacle.away)) return null;
+
+  const fair = devig1x2(pinnacle.home.odds, pinnacle.draw.odds, pinnacle.away.odds);
+  if (!fair) return null;
+
+  const outcomes: { outcome: PinnacleValueAssessment['outcome']; price: Price; probability: number }[] = [
+    { outcome: 'home', price: offer.home, probability: fair.home },
+    { outcome: 'draw', price: offer.draw, probability: fair.draw },
+    { outcome: 'away', price: offer.away, probability: fair.away },
+  ];
+  const values = outcomes.flatMap(({ outcome, price, probability }) => {
+    if (!isUsablePrice(price)) return [];
+    const valuePct = (probability * price.odds - 1) * 100;
+    return Number.isFinite(valuePct) ? [{ outcome, selection: price.name, valuePct }] : [];
+  });
+
+  return values.reduce<PinnacleValueAssessment | null>((best, value) =>
+    best == null || value.valuePct > best.valuePct ? value : best, null);
+}
+
+export type OddsPageOneQuickFilters = {
+  oddsAtLeast140: boolean;
+  positivePinnacleValue: boolean;
+  bookmaker: string;
+};
+
+/** Apply Page 1 quick filters to the same bookmaker-source fixture cards. */
+export function filterOddsPageOneQuickFixtures(
+  fixtures: readonly BookFixture[],
+  filters: OddsPageOneQuickFilters,
+  pinnacleValues: ReadonlyMap<string, PinnacleValueAssessment | null>,
+): BookFixture[] {
+  return fixtures.filter((fixture) =>
+    (!filters.bookmaker || (fixture.bookmaker === filters.bookmaker && hasOddsPageOnePrices(fixture))) &&
+    (!filters.oddsAtLeast140 || [fixture.home, fixture.away].some((price) =>
+      isUsablePrice(price) && price.odds >= 1.4)) &&
+    (!filters.positivePinnacleValue || (pinnacleValues.get(fixture.id)?.valuePct ?? 0) > 0),
   );
 }
 

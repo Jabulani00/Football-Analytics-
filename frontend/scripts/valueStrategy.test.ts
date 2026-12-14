@@ -132,6 +132,7 @@ const hollywoodRow = {
   marketNumber: 1,
   decimal: 2,
   fair: 0.5,
+  vigiOdds: 2,
   modelProb: 0.6,
   hasModel: true,
   edgePct: 20,

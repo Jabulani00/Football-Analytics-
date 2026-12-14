@@ -1,3 +1,6 @@
+import assert from 'node:assert/strict';
+import { buildStrategyConfig } from '../utils/strategyBuilder';
+import { defaultOddsPageOneFilters, restoreOddsPageOneFilters } from '../services/oddsPageOneFilters';
 /**
  * Strategy cloud store — the pure DB-row → SavedStrategy mapper.
  * Proves a builder_strategy row maps to the app's saved shape, recomputing the
@@ -45,3 +48,25 @@ const base: BuilderStrategyRow = {
 
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) throw new Error(`${failed} strategy-store checks failed`);
+
+const oddsFilters = defaultOddsPageOneFilters();
+oddsFilters.hollywood = true;
+oddsFilters.betway = true;
+oddsFilters.oddsAtLeast140 = true;
+oddsFilters.positivePinnacleValue = true;
+oddsFilters.classification = { ...oddsFilters.classification, query: 'Alpha', group: '2', orientation: 'B', category: '2B', gapSize: 'small', gapOrder: 'desc', preference: 'clear', side: 'first' };
+oddsFilters.gap = { boundary: '1.75', min: '0.3', max: '2' };
+oddsFilters.country = 'England';
+oddsFilters.competition = 'Premier League';
+oddsFilters.marketView = 'opposing';
+oddsFilters.bookmakerId = 42;
+const savedConfig = buildStrategyConfig({ ...base.config, oddsFilters });
+const localReload = JSON.parse(JSON.stringify(savedConfig));
+assert.deepEqual(restoreOddsPageOneFilters(localReload.oddsFilters), oddsFilters, 'Local save/reload preserves every odds selection');
+assert.deepEqual(rowToSaved({ ...base, config: localReload }).config.oddsFilters, oddsFilters, 'Cloud row mapper preserves every odds selection');
+assert.deepEqual(restoreOddsPageOneFilters(rowToSaved(base).config.oddsFilters), defaultOddsPageOneFilters(), 'Old strategies restore unfiltered defaults');
+savedConfig.oddsFilters!.classification.group = '3';
+savedConfig.oddsFilters!.gap.boundary = '2';
+assert.equal(oddsFilters.classification.group, '2', 'Saved classification state is independent of current edits');
+assert.equal(oddsFilters.gap.boundary, '1.75', 'Saved gap state is independent of current edits');
+console.log('Odds strategy persistence tests passed: local/cloud round trips, legacy defaults and independent edits');

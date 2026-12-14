@@ -17,7 +17,7 @@ import {
   type HbMarket,
   type ShareLeg,
 } from '@/services/hollywoodTypes';
-import { devig1x2, devigBinary, evPct } from '@/services/oddsMath';
+import { devig1x2, devigBinary, evPct, vigiOddsFromFairProbability } from '@/services/oddsMath';
 import {
   assessValueSelection,
   type ValueAssessment,
@@ -32,6 +32,8 @@ export type FusionRow = {
   decimal: { home: number; draw: number; away: number };
   /** De-vigged (overround-removed) implied probabilities, 0–1. */
   fair: { home: number; draw: number; away: number };
+  /** Margin-free decimal prices; null only if the fair probability is invalid. */
+  vigiOdds: { home: number | null; draw: number | null; away: number | null };
   /** Our model's probabilities, or null when we had none for this fixture. */
   modelProb: { home: number; draw: number; away: number } | null;
   hasModel: boolean;
@@ -87,6 +89,8 @@ export type MarketRow = {
   decimal: number;
   /** De-vigged book probability, when both sides of the market are known. */
   fair: number | null;
+  /** Margin-free decimal price for full-time 1X2 rows; null for other markets. */
+  vigiOdds: number | null;
   modelProb: number | null;
   hasModel: boolean;
   edgePct: number | null;
@@ -157,6 +161,9 @@ export function buildMarketRows(
       marketNumber: sel.number,
       decimal: sel.decimal,
       fair,
+      vigiOdds: betTypeId === BET_TYPE.FULL_TIME
+        ? vigiOddsFromFairProbability(fair)
+        : null,
       modelProb,
       hasModel: modelProb != null,
       edgePct,
@@ -325,6 +332,11 @@ export function buildFusionRows(
       kickoff: event.startTime,
       decimal,
       fair,
+      vigiOdds: {
+        home: vigiOddsFromFairProbability(fair.home),
+        draw: vigiOddsFromFairProbability(fair.draw),
+        away: vigiOddsFromFairProbability(fair.away),
+      },
       modelProb,
       hasModel: modelProb != null,
       pick,

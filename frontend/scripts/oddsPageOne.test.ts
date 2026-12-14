@@ -1,3 +1,4 @@
+import { defaultOddsPageOneFilters, matchesOddsListing } from '../services/oddsPageOneFilters';
 import assert from 'node:assert/strict';
 import {
   buildOddsPageOneFixtures,
@@ -5,12 +6,15 @@ import {
   oddsPageOneBookmakerSlugs,
   confirmedHollywoodFixtureIds,
   confirmedBetwayFixtureIds,
+  filterOddsPageOneQuickFixtures,
   filterOddsPageOneFixtures,
   oddsPageOneMarketFilters,
   oddsPageOneLocationOptions,
   parseOddAlertsModelProbability,
+  pinnacleValueForFixture,
   rankBookmakerPrices,
 } from '../services/oddsPageOne';
+import { filterBookFixtures, type FixtureFilters } from '../services/bookmakerClassification';
 import type { HwEventRow } from '../services/hollywoodHunt';
 import type { BetwayEvent } from '../services/betwayHunt';
 import type { OddAlertsBookmaker, OddAlertsOddsMarket, RawFixture } from '../services/oddAlerts';
@@ -125,6 +129,56 @@ const books = [bookmaker, otherBookmaker];
 const fallback = (fixture: RawFixture, available = books) => buildOddsPageOneFixturesWithFallback(
   [fixture], bookmaker, available, catalog, '2026-11-23T12:00:00.000Z',
 )[0];
+const pinnaclePageOneFixture = buildOddsPageOneFixturesWithFallback(
+  [rawFixture], otherBookmaker, [otherBookmaker], catalog, '2026-11-23T12:00:00.000Z',
+)[0];
+const pinnacleValue = pinnacleValueForFixture(pageOneFixtures[0], pinnaclePageOneFixture);
+assert.equal(pinnacleValue?.outcome, 'home');
+assert.equal(pinnacleValue?.selection, 'Alpha FC');
+assert.ok((pinnacleValue?.valuePct ?? 0) > 0, 'No-vig Pinnacle probability should identify the positive home-price edge');
+assert.equal(pinnacleValueForFixture(pageOneFixtures[0], {
+  ...pinnaclePageOneFixture,
+  draw: { ...pinnaclePageOneFixture.draw, open: false },
+}), null, 'Incomplete Pinnacle 1X2 reference is unavailable');
+assert.equal(pinnacleValueForFixture(pageOneFixtures[0], {
+  ...pinnaclePageOneFixture,
+  id: 'another-fixture',
+}), null, 'Do not compare prices from different fixtures');
+const below140 = {
+  ...pageOneFixtures[0], id: '102', home: price('Alpha FC', 1.39), away: price('Beta FC', 1.39),
+};
+const at140 = {
+  ...pageOneFixtures[0], id: '103', home: price('Alpha FC', 1.4), away: price('Beta FC', 1.39),
+};
+const quickFixtures = [pageOneFixtures[0], below140, at140];
+const quickValues = new Map([
+  [pageOneFixtures[0].id, pinnacleValue],
+  [below140.id, null],
+  [at140.id, null],
+]);
+assert.deepEqual(filterOddsPageOneQuickFixtures(quickFixtures, {
+  oddsAtLeast140: true, positivePinnacleValue: false, bookmaker: '',
+}, quickValues).map(({ id }) => id), ['101', '103'], '1.40 threshold is inclusive and only home/away prices count');
+assert.deepEqual(filterOddsPageOneQuickFixtures(quickFixtures, {
+  oddsAtLeast140: false, positivePinnacleValue: true, bookmaker: 'Betway',
+}, quickValues).map(({ id }) => id), ['101'], 'Value filtering requires a positive available Pinnacle reference and actual source');
+assert.deepEqual(filterOddsPageOneQuickFixtures(quickFixtures, {
+  oddsAtLeast140: true, positivePinnacleValue: true, bookmaker: 'Betway',
+}, quickValues).map(({ id }) => id), ['101'], 'Quick filters combine with AND semantics');
+assert.deepEqual(filterOddsPageOneQuickFixtures([{
+  ...pageOneFixtures[0], id: '104', markets: [],
+}], {
+  oddsAtLeast140: false, positivePinnacleValue: false, bookmaker: 'Betway',
+}, new Map()).map(({ id }) => id), [], 'Bookie filters exclude fixtures without an actual supplied price');
+const noClassificationFilters: FixtureFilters = {
+  query: '', country: '', competition: '', group: '', orientation: '', category: '',
+  preference: '', side: '', gapSize: '', gapOrder: '',
+};
+assert.deepEqual(filterBookFixtures(filterOddsPageOneQuickFixtures([pageOneFixtures[0]], {
+  oddsAtLeast140: true, positivePinnacleValue: true, bookmaker: 'Betway',
+}, new Map([[pageOneFixtures[0].id, pinnacleValue]])), {
+  ...noClassificationFilters, category: '2B', gapSize: 'small',
+}).map(({ id }) => id), ['101'], 'Quick filters compose with the existing category and gap filters');
 assert.equal(oddsPageOneBookmakerSlugs([...books, bookmaker]), 'betway,pinnacle');
 assert.equal(oddsPageOneBookmakerSlugs([...books].reverse()), 'betway,pinnacle');
 assert.equal(fallback(rawFixture).bookmaker, 'Betway');
@@ -240,3 +294,17 @@ assert.equal(
   0,
 );
 console.log('Odds Page 1 feed tests passed: scoped markets, selected bookmaker closing odds, country/competition filters, MM markets, and fresh Hollywood matches');
+
+// Listing presence is independent of the selected odds source.
+const listingFilters = defaultOddsPageOneFilters();
+const hollywoodIds = new Set([101, 103]);
+const betwayIds = new Set([102, 103]);
+const listed = (hollywood: boolean, betway: boolean, hw = hollywoodIds, bw = betwayIds) =>
+  ['101', '102', '103', '104'].filter((id) => matchesOddsListing(id, { ...listingFilters, hollywood, betway }, hw, bw));
+assert.deepEqual(listed(false, false), ['101', '102', '103', '104']);
+assert.deepEqual(listed(true, false), ['101', '103']);
+assert.deepEqual(listed(false, true), ['102', '103']);
+assert.deepEqual(listed(true, true), ['101', '102', '103'], 'Both listing chips use OR without duplicates');
+assert.deepEqual(listed(true, true, new Set(), betwayIds), ['102', '103'], 'One unavailable listing does not block the other');
+assert.deepEqual(listed(true, false, new Set()), [], 'No confirmed matches must not silently broaden a selected filter');
+console.log('Odds listing filter tests passed: neither, each, both, overlap and unavailable listings');

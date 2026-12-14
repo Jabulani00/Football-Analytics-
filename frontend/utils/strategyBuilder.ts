@@ -1,3 +1,4 @@
+import { restoreOddsPageOneFilters, type OddsPageOneFilters } from '@/services/oddsPageOneFilters';
 /**
  * Strategy Builder — the orchestration / query layer over the analytics engines
  * the app already has. It owns no statistics of its own: every dimension below
@@ -1358,6 +1359,7 @@ export function conditionLabel(cond: Condition): string {
  * everything live against the latest data.
  */
 export type SavedStrategyConfig = {
+  oddsFilters?: OddsPageOneFilters;
   conditions: Condition[];
   logic: StrategyLogic;
   /** Global FT/1H/2H + venue the whole strategy is read at (default 'overall'). */
@@ -1410,6 +1412,7 @@ export function describeStrategy(cfg: SavedStrategyConfig): string {
 /** The parts of the panel's live state that make up a saved strategy. */
 export function buildStrategyConfig(s: SavedStrategyConfig): SavedStrategyConfig {
   return {
+    oddsFilters: s.oddsFilters ? restoreOddsPageOneFilters(s.oddsFilters) : undefined,
     conditions: s.conditions.map((c) => ({ ...c, options: { ...c.options } })),
     logic: s.logic,
     resultMode: s.resultMode,

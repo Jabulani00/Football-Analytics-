@@ -16,6 +16,7 @@ import {
   type HbEvent,
 } from '../services/hollywoodTypes';
 import { buildAllMarketRows, buildFusionRows, buildMarketRows } from '../services/hollywoodFusion';
+import { devig1x2 } from '../services/oddsMath';
 import {
   matchFixtureToEvent,
   normalizeCountry,
@@ -707,6 +708,34 @@ console.log('\nSection 11 — model vs book (p80/p82/p85)');
 {
   const CTX = { tournamentId: 1, tournamentName: 'Premier League', countryId: 1 };
   const ev = event(1, 'Arsenal vs Chelsea', '2026-09-10T14:00:00Z', [2.0, 3.5, 4.0]);
+  const vigiEvent = event(2, 'Home vs Away', '2026-09-10T14:00:00Z', [1.8, 3.3, 4.0]);
+  const [vigiRow] = buildFusionRows([vigiEvent], CTX);
+  check(
+    'Vigi prices invert the exact normalized 1X2 probabilities',
+    Math.abs((vigiRow.vigiOdds.home ?? 0) - 439 / 220) < 1e-9
+      && Math.abs((vigiRow.vigiOdds.draw ?? 0) - 439 / 120) < 1e-9
+      && Math.abs((vigiRow.vigiOdds.away ?? 0) - 439 / 99) < 1e-9,
+  );
+  check(
+    'Vigi prices round only when displayed',
+    [vigiRow.vigiOdds.home, vigiRow.vigiOdds.draw, vigiRow.vigiOdds.away]
+      .map((odds) => odds?.toFixed(2))
+      .join(',') === '2.00,3.66,4.43',
+  );
+  const vigiMarketRows = buildMarketRows(vigiEvent, null);
+  check(
+    'per-market rows expose the same Home Vigi price',
+    Math.abs((vigiMarketRows.find((row) => row.selection === 'Home')?.vigiOdds ?? 0) - 439 / 220) < 1e-9,
+  );
+  check(
+    'Vigi probabilities normalize to 100%',
+    Math.abs(vigiRow.fair.home + vigiRow.fair.draw + vigiRow.fair.away - 1) < 1e-12,
+  );
+  check(
+    'invalid decimal 1X2 prices are rejected',
+    devig1x2(1.8, Number.POSITIVE_INFINITY, 4) === null
+      && devig1x2(0.9, 3.3, 4) === null,
+  );
 
   // No model: the row must say so rather than imply a checked-and-found-nothing 0.
   const [blind] = buildFusionRows([ev], CTX);
@@ -857,6 +886,11 @@ console.log('\nSection 11 — per-market fusion');
     noModel.every((r) => r.betTypeId !== BET_TYPE.CORRECT_SCORE),
   );
   check('no model → every edge null', noModel.every((r) => r.edgePct === null));
+  check(
+    'only full-time 1X2 rows receive Vigi odds',
+    noModel.filter((row) => row.betTypeId === BET_TYPE.FULL_TIME).every((row) => row.vigiOdds != null)
+      && noModel.filter((row) => row.betTypeId !== BET_TYPE.FULL_TIME).every((row) => row.vigiOdds === null),
+  );
 
   const model = { home: 0.6, draw: 0.25, away: 0.15, btts: 0.7, over05: 0.92, over15: 0.8, over25: 0.65, over35: 0.3 };
   const withModel = buildMarketRows(ev, model);

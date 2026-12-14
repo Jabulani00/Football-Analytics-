@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import BookmakerFixtures from '@/components/analytics/BookmakerFixtures';
-import FilterDropdown from '@/components/shared/FilterDropdown';
+import BookmakerFixtures, { QuickFilterChip } from '@/components/analytics/BookmakerFixtures';
+import type { OddsPageOneFilters } from '@/services/oddsPageOneFilters';
 import type { LiveCompetitionFeed } from '@/hooks/useLiveCompetitions';
 import { huntStoreFromEnv } from '@/services/huntStore';
 import { fetchBetwayHunt } from '@/services/betwayHunt';
@@ -16,6 +16,7 @@ import {
   filterOddsPageOneFixtures,
   oddsPageOneMarketFilters,
   oddsPageOneLocationOptions,
+  pinnacleValueForFixture,
 } from '@/services/oddsPageOne';
 import { fonts, spacing, theme } from '@/styles/theme';
 
@@ -53,7 +54,11 @@ export default function OddsPageOne({
   bookmakerError,
   marketsError,
   onSelectBookmaker,
+  oddsFilters,
+  onOddsFiltersChange,
 }: {
+  oddsFilters: OddsPageOneFilters;
+  onOddsFiltersChange: (value: OddsPageOneFilters) => void;
   feed: LiveCompetitionFeed;
   feedReady: boolean;
   bookmaker: OddAlertsBookmaker | null;
@@ -65,9 +70,14 @@ export default function OddsPageOne({
   marketsError: string | null;
   onSelectBookmaker: (id: number | null) => void;
 }) {
-  const [marketView, setMarketView] = useState<MarketView>('all');
-  const [countryFilter, setCountryFilter] = useState('');
-  const [competitionFilter, setCompetitionFilter] = useState('');
+  const { marketView, country: countryFilter, competition: competitionFilter } = oddsFilters;
+  const update = (patch: Partial<OddsPageOneFilters>) => onOddsFiltersChange({ ...oddsFilters, ...patch });
+  const chips = (label: string, value: string, options: { value: string; label: string }[], onChange: (value: string) => void) =>
+    <View style={styles.analysis}><Text style={styles.heading}>{label}</Text><View style={styles.controls}>
+      {options.map((option) => <QuickFilterChip key={option.value} label={option.label}
+        accessibilityLabel={`${label}: ${option.label}`} selected={value === option.value}
+        onPress={() => onChange(option.value)} />)}
+    </View></View>;
   const marketFilterCount = useMemo(
     () => oddsPageOneMarketFilters(marketCatalog).length,
     [marketCatalog],
@@ -76,16 +86,37 @@ export default function OddsPageOne({
     ? buildOddsPageOneFixturesWithFallback(feed.fixtures, bookmaker, bookmakers, marketCatalog, feed.fetchedAt ?? '')
     : [],
   [feedReady, bookmaker, bookmakers, marketCatalog, feed.fixtures, feed.fetchedAt]);
+  const pinnacleBookmaker = useMemo(
+    () => bookmakers.find((item) => item.slug.trim().toLowerCase() === 'pinnacle'
+      || item.name.trim().toLowerCase() === 'pinnacle') ?? null,
+    [bookmakers],
+  );
+  const pinnacleFixtures = useMemo<BookFixture[]>(() => feedReady && pinnacleBookmaker
+    ? buildOddsPageOneFixturesWithFallback(feed.fixtures, pinnacleBookmaker, [pinnacleBookmaker],
+      marketCatalog, feed.fetchedAt ?? '')
+    : [],
+  [feedReady, pinnacleBookmaker, feed.fixtures, marketCatalog, feed.fetchedAt]);
+  const pinnacleFixturesById = useMemo(
+    () => new Map(pinnacleFixtures.map((fixture) => [fixture.id, fixture])),
+    [pinnacleFixtures],
+  );
+  const pinnacleValues = useMemo(
+    () => new Map(fixtures.map((fixture) => [
+      fixture.id,
+      pinnacleValueForFixture(fixture, pinnacleFixturesById.get(fixture.id)),
+    ])),
+    [fixtures, pinnacleFixturesById],
+  );
   const allLocations = useMemo(
     () => oddsPageOneLocationOptions(fixtures, ''),
     [fixtures],
   );
-  const selectedCountry = allLocations.countries.includes(countryFilter) ? countryFilter : '';
+  const selectedCountry = countryFilter;
   const competitionsForCountry = useMemo(
-    () => selectedCountry ? oddsPageOneLocationOptions(fixtures, selectedCountry).competitions : [],
+    () => oddsPageOneLocationOptions(fixtures, selectedCountry).competitions,
     [fixtures, selectedCountry],
   );
-  const selectedCompetition = competitionsForCountry.includes(competitionFilter) ? competitionFilter : '';
+  const selectedCompetition = competitionFilter;
   const locationFiltered = useMemo(
     () => filterOddsPageOneFixtures(fixtures, selectedCountry, selectedCompetition),
     [fixtures, selectedCountry, selectedCompetition],
@@ -121,37 +152,15 @@ export default function OddsPageOne({
   return <View style={styles.container}>
     <Text accessibilityRole="header" style={styles.title}>Odds Page 1</Text>
     <Text style={styles.text}>All competitions in the OddAlerts three-day fixture feed. Choose your preferred OddAlerts bookmaker. If it has no supported prices for a fixture, another available bookmaker is used in alphabetical slug order. Each fixture uses one bookmaker throughout, shown on its card. Prices are stored closing prices, not guaranteed current website quotes. Feed request started: {feedReady ? feed.fetchedAt ? time(feed.fetchedAt) : feed.loading ? 'In progress' : 'Not yet captured' : 'Not started'}.</Text>
-    <FilterDropdown
-      label="OddAlerts bookmaker"
-      value={bookmaker ? String(bookmaker.id) : ''}
-      options={bookmakers.map((item) => ({ value: String(item.id), label: item.name }))}
-      onChange={(value) => onSelectBookmaker(value ? Number(value) : null)}
-    />
-    <View style={styles.controls}>
-      <FilterDropdown
-        label="Country / category"
-        value={selectedCountry}
-        options={[
-          { value: '', label: 'All countries / categories' },
-          ...allLocations.countries.map((value) => ({ value, label: value })),
-        ]}
-        onChange={(value) => {
-          setCountryFilter(value);
-          setCompetitionFilter('');
-        }}
-      />
-      <FilterDropdown
-        label="Competition"
-        value={selectedCompetition}
-        emptyLabel={selectedCountry ? 'All competitions' : 'Choose a country first'}
-        disabled={!selectedCountry}
-        options={[
-          { value: '', label: 'All competitions' },
-          ...competitionsForCountry.map((value) => ({ value, label: value })),
-        ]}
-        onChange={setCompetitionFilter}
-      />
-    </View>
+    {chips('OddAlerts bookmaker', bookmaker ? String(bookmaker.id) : '',
+      bookmakers.map((item) => ({ value: String(item.id), label: item.name })),
+      (value) => onSelectBookmaker(value ? Number(value) : null))}
+    {chips('Country / category', selectedCountry, [{ value: '', label: 'All countries / categories' },
+      ...[...new Set([...allLocations.countries, ...(selectedCountry ? [selectedCountry] : [])])].map((value) => ({ value, label: value }))],
+      (country) => update({ country, competition: '' }))}
+    {chips('Competition', selectedCompetition, [{ value: '', label: 'All competitions' },
+      ...[...new Set([...competitionsForCountry, ...(selectedCompetition ? [selectedCompetition] : [])])].map((value) => ({ value, label: value }))],
+      (competition) => update({ competition }))}
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ disabled: !feedReady || feed.loading }}
@@ -193,13 +202,16 @@ export default function OddsPageOne({
       ? <Text style={styles.text}>Waiting for the OddAlerts fixture scan to start.</Text>
       : null}
     <Text style={styles.text}>Bookmaker price classifications and fixture availability. Home/away categories exclude the draw. Bookie T1 is the shorter-priced team; Bookie T2 is the longer-priced team.</Text>
-    <Text style={styles.text}>The 0.30 preference rule is separate from the small/big gap boundary. A shorter price still defines Bookie T1 below a 0.30 gap, but there is no preferred choice. These classifications describe bookmaker prices; they are not a prediction or proof of value.</Text>
-    <View style={styles.controls}>
-      <FilterDropdown label="Betting markets" value={marketView} onChange={v => setMarketView(v as MarketView)}
-        options={[{ value: 'all', label: 'Three-way and opposing markets' }, { value: 'three_way', label: 'Three-way markets' }, { value: 'opposing', label: 'Opposing markets' }]} />
-    </View>
+    <Text style={styles.text}>The 0.30 preference rule is separate from the small/big gap boundary. A shorter price still defines Bookie T1 below a 0.30 gap, but there is no preferred choice. These classifications describe bookmaker prices, not outcomes. Pinnacle value is a no-vig market benchmark, not a guarantee of profit.</Text>
+    {chips('Betting markets', marketView, [{ value: 'all', label: 'Three-way and opposing markets' },
+      { value: 'three_way', label: 'Three-way markets' }, { value: 'opposing', label: 'Opposing markets' }],
+      (value) => update({ marketView: value as MarketView }))}
     <BookmakerFixtures key={bookmaker?.id ?? 'no-bookmaker'} fixtures={locationFiltered} showLocationFilters={false}
       readOnlyPrices observationLabel="OddAlerts feed request started"
+      pinnacleValues={pinnacleValues}
+      oddsFilters={oddsFilters} onOddsFiltersChange={onOddsFiltersChange}
+      hollywoodFixtureIds={listing.isError || listing.isPending ? new Set<number>() : hollywoodFixtureIds}
+      betwayFixtureIds={betwayListing.isError || betwayListing.isPending ? new Set<number>() : betwayFixtureIds}
       marketView={marketView}
       renderFixtureStatus={fixture => {
         const hasHollywoodMatch = hollywoodFixtureIds.has(Number(fixture.id));
